@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from shortsmith.gallery import StackLayout
 from shortsmith.records import CaptionBand
 
 from .. import project_inputs
+
+log = logging.getLogger(__name__)
 
 BADGE_SIZE = 120
 
@@ -117,5 +120,5 @@ def drop_badges(broll: list[dict]) -> list[dict]:
     dropped = sum(1 for s in broll if _is_badge(s))
     if not dropped:
         return broll
-    print(f"  split-stack: no backdrop room beside the panels; dropping {dropped} logo badge(s)")
+    log.warning("split-stack: no backdrop room beside the panels; dropping %d logo badge(s)", dropped)
     return [s for s in broll if not _is_badge(s)]

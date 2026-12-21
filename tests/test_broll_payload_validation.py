@@ -35,9 +35,9 @@ def _slide(**over) -> dict:
     ({"type": "text"}, "title"),
     ({"type": "stat"}, "value"),
 ])
-def test_a_slide_that_would_crash_the_render_is_dropped(slide, missing, capsys):
+def test_a_slide_that_would_crash_the_render_is_dropped(slide, missing, caplog):
     assert _validate(_slide(**slide, title=slide.get("title"))) == []
-    assert missing in capsys.readouterr().out
+    assert missing in caplog.text
 
 
 def test_a_logo_in_badge_mode_still_needs_src():
@@ -63,9 +63,9 @@ def test_a_stat_counting_to_zero_is_kept():
     assert _validate({"type": "stat", "to": 0, "start": 1.0, "end": 3.0}) != []
 
 
-def test_an_unknown_slide_type_is_dropped(capsys):
+def test_an_unknown_slide_type_is_dropped(caplog):
     assert _validate(_slide(type="carousel")) == []
-    assert "not a slide type" in capsys.readouterr().out
+    assert "not a slide type" in caplog.text
 
 
 class TestGenerationTimeIdentity:

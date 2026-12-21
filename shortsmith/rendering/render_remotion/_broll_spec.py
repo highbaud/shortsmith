@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from .. import broll_assets, source_broll
+
+log = logging.getLogger(__name__)
 
 
 class BrollSpecError(RuntimeError):
@@ -47,7 +50,7 @@ def merge_broll(short_dir: Path, broll_arg: str | None, sources: str | None = No
             if isinstance(data, list):
                 auto = data
         except (json.JSONDecodeError, OSError):
-            print(f"  ! ignoring malformed {auto_path.name}")
+            log.warning("! ignoring malformed %s", auto_path.name)
     if auto:
         # Auto person slides are re-verified here, not trusted: a broll.auto.json
         # from before identity verification still names a keyword-search photo.
@@ -73,7 +76,7 @@ def merge_broll(short_dir: Path, broll_arg: str | None, sources: str | None = No
     for s in auto:
         sp = span(s)
         if sp and any(sp[0] < mb and sp[1] > ma for ma, mb in manual_spans):
-            print(f"  ! auto b-roll {sp[0]}-{sp[1]}s overridden by a manual slide")
+            log.warning("! auto b-roll %s-%ss overridden by a manual slide", sp[0], sp[1])
             continue
         kept_auto.append(s)
 
@@ -122,23 +125,23 @@ def validate_broll(broll: list[dict], overlays: list[dict], duration: float) -> 
         try:
             a, b = float(s["start"]), float(s["end"])
         except (KeyError, ValueError, TypeError):
-            print(f"  ! skipping b-roll slide with bad start/end: {s!r}")
+            log.warning("! skipping b-roll slide with bad start/end: %r", s)
             continue
         if b <= a:
-            print(f"  ! skipping b-roll slide with end<=start: {a}-{b}")
+            log.warning("! skipping b-roll slide with end<=start: %s-%s", a, b)
             continue
         if b > duration + 0.05:
-            print(f"  ! skipping b-roll slide past clip end ({a}-{b} > {duration:.1f}s)")
+            log.warning("! skipping b-roll slide past clip end (%s-%s > %.1fs)", a, b, duration)
             continue
         missing = _missing_payload(s)
         if missing:
-            print(f"  ! skipping b-roll slide missing {missing}: {s!r}")
+            log.warning("! skipping b-roll slide missing %s: %r", missing, s)
             continue
         clash = next((w for w in overlays if a < w["end"] and b > w["start"]), None)
         if clash:
-            print(
-                f"  ! skipping b-roll {a}-{b}s: collides with Hyperframes overlay "
-                f"{clash['start']}-{clash['end']}s"
+            log.warning(
+                "! skipping b-roll %s-%ss: collides with Hyperframes overlay %s-%ss",
+                a, b, clash["start"], clash["end"],
             )
             continue
         kept.append(s)

@@ -433,8 +433,10 @@ def generate(
     manifest = _manifest(short_dir)
     items = [item for item in manifest.get("items", []) if item["kind"] in enabled]
     if dry_run:
-        print(
-            f"  source B-roll plan: {','.join(sorted(enabled))}; {len(items)} explicit candidates; discovery and verification deferred"
+        log.info(
+            "source B-roll plan: %s; %d explicit candidates; discovery and verification deferred",
+            ",".join(sorted(enabled)),
+            len(items),
         )
         return []
     transcript = source_evidence.transcript_digest(words)
