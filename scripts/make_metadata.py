@@ -123,10 +123,12 @@ def _load_clips_by_rank(src_dir: Path) -> dict[int, dict]:
         for c in clips:
             if not isinstance(c, dict) or c.get("rank") is None:
                 continue
-            try:
-                clips_by_rank[int(c["rank"])] = c
-            except (ValueError, TypeError):
-                print(f"warning: {src_dir.name}: clip with invalid rank {c['rank']!r} skipped")
+            rank = c["rank"]
+            # Same rule as project selection: a real int, never a bool, float, or string.
+            if isinstance(rank, int) and not isinstance(rank, bool):
+                clips_by_rank[rank] = c
+            else:
+                print(f"warning: {src_dir.name}: clip with invalid rank {rank!r} skipped")
     except (json.JSONDecodeError, OSError, ValueError, TypeError) as e:
         print(f"warning: {src_dir.name}: _clips.json unreadable ({e})")
     return clips_by_rank

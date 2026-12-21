@@ -267,3 +267,27 @@ def test_main_bad_rank_skips_only_that_clip(env, capsys) -> None:
     # One bad rank used to drop every clip listed after it, so rank 3 lost its title.
     assert json.loads((proj / "metadata.json").read_text())["title"] == "Three"
     assert "clip with invalid rank 'x' skipped" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("raw_rank", "shown"),
+    [("Infinity", "inf"), ("true", "True"), ("2.7", "2.7"), ('"3"', "'3'")],
+)
+def test_main_non_integer_rank_is_skipped_with_warning(
+    env, capsys, raw_rank: str, shown: str
+) -> None:
+    auto, _ = env
+    one = _project(auto, name="short-01-a")
+    three = _project(auto, name="short-03-c")
+    # Raw text: json.dumps would not let a test write a bare `Infinity` or `true` rank.
+    (one.parent / "_clips.json").write_text(
+        '[{"rank": 1, "hook_text": "One"},'
+        f' {{"rank": {raw_rank}, "hook_text": "Bad"}},'
+        ' {"rank": 3, "hook_text": "Three"}]'
+    )
+
+    assert mm.main() == 0
+
+    assert json.loads((one / "metadata.json").read_text())["title"] == "One"
+    assert json.loads((three / "metadata.json").read_text())["title"] == "Three"
+    assert f"warning: src: clip with invalid rank {shown} skipped" in capsys.readouterr().out
