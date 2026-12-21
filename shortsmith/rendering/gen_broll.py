@@ -13,6 +13,7 @@ from shortsmith._files import atomic_write
 from shortsmith.config import REPO_ROOT
 from shortsmith.model_response import parse_json_array as _parse_json_array
 from shortsmith.model_response import text_from_blocks
+from shortsmith.names import word_text
 from shortsmith.records import TranscriptWord
 
 from . import broll_assets, mentions, project_inputs, source_broll
@@ -88,7 +89,7 @@ def _transcript_with_markers(words: Sequence[TranscriptWord]) -> str:
     last = -10.0
     buf: list[str] = []
     for w in words:
-        txt = w.get("text") or w.get("word") or ""
+        txt = word_text(w)
         st = float(w["start"])
         if st - last >= 8.0:
             if buf:
@@ -133,7 +134,7 @@ def _gen_heuristic(words: Sequence[TranscriptWord], gaps: list[tuple[float, floa
     # logo and person cutaways.
     slides: list[dict] = []
     used_gaps: set[tuple[float, float]] = set()
-    text_join = " ".join((w.get("text") or w.get("word") or "") for w in words)
+    text_join = " ".join(word_text(w) for w in words)
 
     def add(slide: dict, t: float, dur: float = 3.5) -> None:
         if len(slides) >= cap:

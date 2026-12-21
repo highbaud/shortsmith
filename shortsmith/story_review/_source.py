@@ -68,6 +68,7 @@ def parse_source(words: list[TranscriptWord]) -> tuple[tuple[Word, ...], tuple[S
     for index, raw in enumerate(words):
         if not isinstance(raw, dict):
             raise ValueError(f"source word {index} must be an object")
+        # Raw keys on purpose: names.word_text would turn text that is not a string into one.
         text = raw.get("text") or raw.get("word")
         if not isinstance(text, str) or not text.strip():
             raise ValueError(f"source word {index} must contain spoken text")

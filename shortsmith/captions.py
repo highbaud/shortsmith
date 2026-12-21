@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 
 from .config import Config
+from .names import word_text
 from .records import Segment, TranscriptWord
 
 _HASHTAG_RE = re.compile(r"[ \t]*#\w[\w-]*")
@@ -62,7 +63,7 @@ def group_into_segments(
     prev_end = 0.0
 
     for w in words:
-        text = (w.get("text") or w.get("word") or "").strip()
+        text = word_text(w).strip()
         if not text:
             continue
         start = float(w["start"])
@@ -91,11 +92,38 @@ def shift_words_to_zero(words: list[TranscriptWord], reference_start: float) -> 
     out: list[TranscriptWord] = []
     for w in words:
         out.append({
-            "text": w.get("text") or w.get("word") or "",
+            "text": word_text(w),
             "start": round(float(w["start"]) - reference_start, 3),
             "end": round(float(w["end"]) - reference_start, 3),
         })
     return out
+
+
+def segment_word_ids(
+    source_words: list[TranscriptWord],
+    segments: list[Segment],
+    segment_durations: list[float] | None = None,
+) -> list[tuple[int, int]]:
+    """(segment index, source word index) of each word that is entirely inside a segment.
+
+    Segments keep their cut order, which may differ from source order. A measured
+    duration shorter than a segment ends that segment early. A word that straddles
+    a segment boundary belongs to no segment: keeping it would overlap the next
+    segment's first word.
+    """
+    if segment_durations is not None and len(segment_durations) != len(segments):
+        raise ValueError("segment durations must match the cut segments")
+    ids: list[tuple[int, int]] = []
+    for segment_id, seg in enumerate(segments):
+        start, end = float(seg[0]), float(seg[1])
+        if segment_durations is not None:
+            end = min(end, start + segment_durations[segment_id])
+        ids.extend(
+            (segment_id, word_id)
+            for word_id, w in enumerate(source_words)
+            if float(w["start"]) >= start and float(w["end"]) <= end
+        )
+    return ids
 
 
 def slice_words_for_segments(
@@ -108,33 +136,26 @@ def slice_words_for_segments(
     """Slice source-video transcript to a clip's local timeline.
 
     `segments` is the list of (source_start, source_end) pairs that the cut
-    step concatenated (in order — may be physically reordered). For each
-    segment, take all source words that fall ENTIRELY within (start, end),
-    then re-time them to the local clip timeline (segment 0 starts at t=0,
-    segment 1 starts after the measured first duration minus its crossfade).
-
-    Words that straddle a segment boundary are dropped — keeping them would
-    create overlap with the next segment's first word.
+    step concatenated (in order — may be physically reordered). The words of
+    each segment (see `segment_word_ids`) are re-timed to the local clip
+    timeline: segment 0 starts at t=0, segment 1 starts after the measured
+    first duration minus its crossfade.
     """
-    out: list[TranscriptWord] = []
+    ids = segment_word_ids(source_words, segments, segment_durations)
+    offsets: list[float] = []
     cumulative_offset = 0.0
-    if segment_durations is not None and len(segment_durations) != len(segments):
-        raise ValueError("segment durations must match the cut segments")
     for index, seg in enumerate(segments):
-        seg_start, seg_end = float(seg[0]), float(seg[1])
+        offsets.append(cumulative_offset)
         seg_duration = (segment_durations[index] if segment_durations is not None
-                        else seg_end - seg_start)
-        for w in source_words:
-            ws = float(w["start"])
-            we = float(w["end"])
-            # Require the word to be fully inside this segment
-            if ws >= seg_start and we <= min(seg_end, seg_start + seg_duration):
-                local_start = (ws - seg_start) + cumulative_offset
-                local_end = (we - seg_start) + cumulative_offset
-                out.append({
-                    "text": (w.get("text") or w.get("word") or "").strip(),
-                    "start": round(local_start, 3),
-                    "end": round(local_end, 3),
-                })
+                        else float(seg[1]) - float(seg[0]))
         cumulative_offset += seg_duration - (xfade_seconds if index < len(segments) - 1 else 0)
+    out: list[TranscriptWord] = []
+    for segment_id, word_id in ids:
+        w = source_words[word_id]
+        seg_start = float(segments[segment_id][0])
+        out.append({
+            "text": word_text(w).strip(),
+            "start": round((float(w["start"]) - seg_start) + offsets[segment_id], 3),
+            "end": round((float(w["end"]) - seg_start) + offsets[segment_id], 3),
+        })
     return out

@@ -109,6 +109,7 @@ def _valid_alignment(path: Path) -> bool:
         words = transcribe.load_words(path)
         approval.require_valid_timing(words, [])
         for index, word in enumerate(words):
+            # Raw keys on purpose: names.word_text would turn text that is not a string into one.
             text = word.get("text") or word.get("word")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError(f"aligned word {index} needs nonempty text or word")

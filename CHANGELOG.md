@@ -19,6 +19,12 @@ All notable changes to this project will be documented in this file.
   copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
   lines now carry the module name (`[shortsmith.rendering.finalize]`,
   `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
+- Transcript words are read through `names.word_text` at the 13 places that had their
+  own `text`/`word` fallback. Two validators keep the raw keys on purpose, because they
+  reject text that is not a string.
+- Saved word files are checked before use. `add_sfx.load_optional_manifest_words` and
+  a reused `transcript-<tag>.json` now go through `records.require_words`, so a word
+  without numeric `start` and `end` stops with a clear error at load time.
 - `reframe`, `story_review`, and `rendering/render_remotion` are now packages. Callers
   import `story_review.approval`, `.prompt`, or `.validation`. Finalize export selection
   moved to `rendering/finalize_exports.py`. The render stamp hashes
@@ -40,6 +46,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- A word that ends exactly at a segment end is kept. Float rounding could rebuild the
+  segment end one step too low, which dropped the word from captions and made
+  `plan_cleaning` fail with `zip() argument 2 is longer than argument 1`. The rule now
+  has one owner, `captions.segment_word_ids`.
 - Filler cuts no longer depend on the hash seed when two filler phrases share a start.
   The longest phrase wins.
 - `scripts/make_metadata.py` skips only a clip with a bad rank. Before, every clip listed

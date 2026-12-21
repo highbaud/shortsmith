@@ -9,6 +9,7 @@ import math
 import re
 from collections.abc import Sequence
 
+from shortsmith.names import word_text
 from shortsmith.records import TranscriptWord
 
 CUTAWAY_DURATION = 3.5
@@ -39,13 +40,13 @@ def normalize_text(value: str) -> str:
 
 
 def transcript_text(words: Sequence[TranscriptWord]) -> str:
-    return " ".join(str(word.get("text") or word.get("word") or "") for word in words)
+    return " ".join(word_text(word) for word in words)
 
 
 def transcript_digest(words: Sequence[TranscriptWord]) -> str:
     entries = [
         {
-            "text": normalize_text(str(word.get("text") or word.get("word") or "")),
+            "text": normalize_text(word_text(word)),
             "start": word.get("start"),
             "end": word.get("end"),
         }
@@ -65,7 +66,7 @@ def transcript_tokens(words: Sequence[TranscriptWord]) -> list[tuple[str, float,
     return [
         (token, float(word["start"]), float(word["end"]))
         for word in words
-        for token in normalize_text(str(word.get("text") or word.get("word") or "")).split()
+        for token in normalize_text(word_text(word)).split()
     ]
 
 

@@ -18,6 +18,7 @@ from slugify import slugify
 
 from ..config import REPO_ROOT
 from ..model_response import parse_json_array
+from ..names import word_text
 from ..records import ClipCallout, ClipSpec, TranscriptWord
 
 parse_json_response = parse_json_array
@@ -132,7 +133,7 @@ def format_transcript(words: Sequence[TranscriptWord]) -> str:
     line_buf: list[str] = []
 
     for w in words:
-        text = w.get("text") or w.get("word") or ""
+        text = word_text(w)
         start = float(w["start"])
         if start - last_marker >= 10.0:
             if line_buf:

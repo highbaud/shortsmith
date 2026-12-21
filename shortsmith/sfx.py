@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from .config import SFX_DIR, Config
+from .names import word_text
 from .records import ClipCallout, ClipSpec, TranscriptWord
 
 log = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ def load_sfx_map(sfx_dir: Path = SFX_DIR) -> dict[str, list[Path]]:
 
 
 def _norm_word(w: TranscriptWord) -> str:
-    return (w.get("text") or w.get("word") or "").strip().lower().rstrip(".,!?:;\"')")
+    return word_text(w).strip().lower().rstrip(".,!?:;\"')")
 
 
 def is_bigstat_callout(callout: ClipCallout) -> bool:

@@ -25,7 +25,7 @@ from shortsmith import sfx
 from shortsmith._logging import setup_logging
 from shortsmith._media import probe_duration as _probe_duration
 from shortsmith.config import AUTO_SHORTS_ROOT, REPO_ROOT, SFX_DIR, Config
-from shortsmith.records import ClipSpec, TranscriptWord
+from shortsmith.records import ClipSpec, TranscriptWord, require_words
 
 from . import project_inputs
 
@@ -64,10 +64,7 @@ def load_optional_manifest_words(path: str | None) -> list[TranscriptWord]:
     """Read a saved word list; an omitted word path means no semantic cues."""
     if path is None:
         return []
-    words = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(words, list) or any(not isinstance(word, dict) for word in words):
-        raise ValueError(f"Invalid word list in {path}: expected word objects")
-    return words
+    return require_words(json.loads(Path(path).read_text(encoding="utf-8")), path)
 
 
 KIT_RENDERS = AUTO_SHORTS_ROOT.parent.parent / "renders"  # <kit>/renders

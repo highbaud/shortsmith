@@ -41,8 +41,10 @@ def transcribe(
 ) -> list[TranscriptWord]:
     """Transcribe a video to a flat list of word entries.
 
-    If `reuse_existing` and a sibling `transcript-<stem>.json` exists in the
-    same directory as the source video, reuse it instead of running Whisper.
+    If `reuse_existing`, a saved `transcript-<tag>.json` next to the source video
+    is used in place of Whisper when its tag is part of the video's file name.
+    The longest matching tag wins. A saved transcript must hold timed words
+    (`records.require_words`); otherwise this raises ValueError.
     """
     words: list[TranscriptWord]
     if reuse_existing:
@@ -62,7 +64,7 @@ def transcribe(
         if matches:
             candidate = max(matches)[1]
             log.info("Reusing existing transcript %s", candidate)
-            words = names.fix_words(json.loads(candidate.read_text(encoding="utf-8")))
+            words = names.fix_words(load_words(candidate))
             words = _repair_pauses(video_path, words)
             _write_words(out_path, words)
             return words
