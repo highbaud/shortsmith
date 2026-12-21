@@ -16,14 +16,14 @@ import json
 import logging
 import os
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
-from . import names, story_review, transcribe
+from . import names, transcribe
 from ._files import atomic_write
-from ._process import resolve_executable
+from ._process import json_events, resolve_executable
 from .config import WHISPERX_ALIGN_PROJECT, Config
 from .records import ClipManifest, TranscriptWord, current_media
+from .story_review import approval
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def _is_reusable(m: ClipManifest, clip_path: Path, words_out: Path) -> bool:
 def _valid_alignment(path: Path) -> bool:
     try:
         words = transcribe.load_words(path)
-        story_review.require_valid_timing(words, [])
+        approval.require_valid_timing(words, [])
         for index, word in enumerate(words):
             text = word.get("text") or word.get("word")
             if not isinstance(text, str) or not text.strip():
@@ -160,24 +160,12 @@ def _run_whisperx_batch(jobs: list[tuple[Path, Path]], cfg: Config) -> set[str]:
         raise
 
     ok: set[str] = set()
-    for evt in _json_events(stdout):
+    for evt in json_events(stdout):
         _handle_whisperx_event(evt, ok)
 
     if proc.returncode != 0 and not ok:
         raise RuntimeError(f"whisperx subprocess exit={proc.returncode}: {stderr[-300:]}")
     return ok
-
-
-def _json_events(stdout: str) -> Iterator[dict]:
-    """Yield each stdout line that parses as a JSON object; skip the rest."""
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            yield json.loads(line)
-        except json.JSONDecodeError:
-            continue
 
 
 def _handle_whisperx_event(evt: dict, ok: set[str]) -> None:

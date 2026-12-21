@@ -19,12 +19,12 @@ import json
 import logging
 from pathlib import Path
 
-from .. import story_review
 from .._files import atomic_write
 from ..clean_clips import plan_cleaning
 from ..config import Config
 from ..cut_clips import plan_segments
 from ..records import ClipSpec, TranscriptWord
+from ..story_review import approval, prompt, validation
 from ._common import normalize_clips
 
 log = logging.getLogger(__name__)
@@ -63,37 +63,37 @@ def check_stories(
         raise ValueError("Story check requires a JSON array of clip objects.")
     # Validate requested cuts before planning them. Review the actual boundary
     # snaps, in playback order, using the same planner as the cutter.
-    story_review.build_review_input(clips, words)
+    prompt.build_review_input(clips, words)
     snapped = [plan_segments(clip, words, cfg) for clip in clips]
     planned: list[ClipSpec] = [
         {**clip, "segments": plan_cleaning(words, segments, cfg)["retained_segments"]}
         for clip, segments in zip(clips, snapped, strict=True)
     ]
-    user_input = story_review.build_review_input(planned, words)
+    user_input = prompt.build_review_input(planned, words)
     backend = _backend(cfg)
     if planned:
         log.info("Story check: reviewing %d planned clips via %s", len(planned), cfg.clip_engine)
         try:
-            raw_reviews = backend.review_story_plans(story_review.SYSTEM_PROMPT, user_input, cfg)
+            raw_reviews = backend.review_story_plans(prompt.SYSTEM_PROMPT, user_input, cfg)
         except Exception as exc:
             raise RuntimeError(
                 "Story check failed; clips were not replaced. "
                 "Retry the check, or use --no-story-check to skip it. "
                 f"Provider error: {exc}"
             ) from exc
-        reviews = story_review.validate_reviews(raw_reviews, planned, words)
+        reviews = validation.validate_reviews(raw_reviews, planned, words)
     else:
         reviews = []
 
     approved: list[ClipSpec] = []
     report_clips: list[ClipSpec] = []
     counts = {"pass": 0, "reject": 0, "needs_review": 0}
-    source_digest = story_review.source_digest(words)
+    source_digest = approval.source_digest(words)
     for clip, planned_clip, segments, review in zip(clips, planned, snapped, reviews, strict=True):
         review = {**review, "reviewed_segments": segments,
                   "reviewed_seam_xfade_seconds": cfg.seam_xfade_seconds,
                   "reviewed_speech_segments": planned_clip["segments"],
-                  "retained_speech_digest": story_review.retained_speech_digest(
+                  "retained_speech_digest": approval.retained_speech_digest(
                       words, planned_clip["segments"]),
                   "source_digest": source_digest}
         checked: ClipSpec = {**clip, "story_review": review}

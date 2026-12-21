@@ -1,8 +1,10 @@
 """Find Windows tools without the implicit current-directory executable search."""
 from __future__ import annotations
 
+import json
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path, PureWindowsPath
 
 
@@ -37,3 +39,15 @@ def resolve_executable(name: str) -> str:
     if executable.suffix.lower() not in {".exe", ".com"}:
         raise ValueError(f"A native Windows executable is required: {executable}")
     return str(executable)
+
+
+def json_events(stdout: str) -> Iterator[dict]:
+    """Yield each stdout line that parses as a JSON object; skip the rest."""
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            yield json.loads(line)
+        except json.JSONDecodeError:
+            continue

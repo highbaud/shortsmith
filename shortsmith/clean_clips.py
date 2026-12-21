@@ -24,13 +24,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import story_review
 from ._files import atomic_write
 from ._media import probe_duration
 from ._process import resolve_executable
 from .captions import slice_words_for_segments
 from .config import Config
 from .records import CleaningPlan, ClipManifest, Segment, StoryReview, TranscriptWord
+from .story_review import approval
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ def _require_approved_cleaning(
 ) -> None:
     """Raise when the cleaned speech no longer matches the approved story review."""
     if (
-        not story_review.matches_approval(
+        not approval.matches_approval(
             review, source_words, snapped, plan["retained_segments"],
             m.get("seam_xfade_seconds"),
         )
@@ -147,9 +147,9 @@ def plan_cleaning(
     approval before cleaning proceeds.
     """
     if cfg.story_check:
-        story_review.require_safe_boundaries(source_words, segments)
+        approval.require_safe_boundaries(source_words, segments)
     else:
-        story_review.require_valid_timing(source_words, segments)
+        approval.require_valid_timing(source_words, segments)
     local_words = slice_words_for_segments(
         source_words, segments,
         xfade_seconds=cfg.seam_xfade_seconds if xfade_seconds is None else xfade_seconds,

@@ -13,13 +13,13 @@ import logging
 import subprocess
 from pathlib import Path
 
-from . import story_review
 from ._files import atomic_write
 from ._media import probe_duration
 from ._process import resolve_executable
 from .clean_clips import plan_cleaning
 from .config import Config
 from .records import ClipManifest, ClipSpec, Segment, TranscriptWord
+from .story_review import approval
 from .word_pauses import PAUSE_MIN_S
 
 log = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def cut_one(
     requested = clip["segments"]
     snapped = plan_segments(clip, words, cfg)
     review = clip.get("story_review")
-    if cfg.story_check and review is not None and not story_review.matches_approval(
+    if cfg.story_check and review is not None and not approval.matches_approval(
         review, words, snapped, plan_cleaning(words, snapped, cfg)["retained_segments"],
         cfg.seam_xfade_seconds,
     ):
@@ -73,7 +73,7 @@ def cut_one(
     seg_paths = _ffmpeg_cut_segments(source_video, snapped, raw_dir, rank)
     segment_durations = [probe_duration(path) for path in seg_paths]
     if cfg.story_check and review is not None and (
-        review.get("retained_speech_digest") != story_review.retained_speech_digest(
+        review.get("retained_speech_digest") != approval.retained_speech_digest(
             words, plan_cleaning(words, snapped, cfg,
                                  segment_durations=segment_durations)["retained_segments"]
         )
@@ -125,9 +125,9 @@ def plan_segments(clip: ClipSpec, words: list[TranscriptWord], cfg: Config) -> l
                     clip.get("rank", "unranked"))
         snapped = [[clip["start"], clip["end"]]]
     if cfg.story_check:
-        story_review.require_safe_boundaries(words, snapped)
+        approval.require_safe_boundaries(words, snapped)
     else:
-        story_review.require_valid_timing(words, snapped)
+        approval.require_valid_timing(words, snapped)
     return snapped
 
 

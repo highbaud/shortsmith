@@ -7,7 +7,9 @@ from copy import deepcopy
 
 import pytest
 
-from shortsmith.story_review import build_review_input, source_digest, validate_reviews
+from shortsmith.story_review.approval import source_digest
+from shortsmith.story_review.prompt import build_review_input
+from shortsmith.story_review.validation import validate_reviews
 
 
 def transcript(text: str) -> list[dict]:

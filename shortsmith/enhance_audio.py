@@ -19,12 +19,11 @@ import json
 import logging
 import shutil
 import subprocess
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import normalize
-from ._process import resolve_executable
+from ._process import json_events, resolve_executable
 from .config import AUDIO_ENHANCE_PROJECT, Config
 from .records import ClipManifest
 
@@ -224,7 +223,7 @@ def _run_clearvoice_batch(jobs: list[tuple[Path, Path]], log_prefix: str = "cv")
 
     ok_indices: set[int] = set()
     by_path = {str(src): i for i, (src, _) in enumerate(jobs)}
-    for evt in _json_events(stdout):
+    for evt in json_events(stdout):
         _handle_clearvoice_event(evt, by_path, ok_indices, log_prefix)
 
     if proc.returncode != 0:
@@ -233,18 +232,6 @@ def _run_clearvoice_batch(jobs: list[tuple[Path, Path]], log_prefix: str = "cv")
             raise RuntimeError(f"clearvoice subprocess failed: {stderr[-200:]}")
 
     return ok_indices
-
-
-def _json_events(stdout: str) -> Iterator[dict]:
-    """Yield each stdout line that parses as a JSON object; skip the rest."""
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            yield json.loads(line)
-        except json.JSONDecodeError:
-            continue
 
 
 def _handle_clearvoice_event(
