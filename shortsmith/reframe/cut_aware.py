@@ -1,4 +1,5 @@
 """Cut-aware crop for multicam / two-speaker footage: one window per shot."""
+
 from __future__ import annotations
 
 import logging
@@ -10,7 +11,9 @@ from .._media import probe_duration
 from .._process import resolve_executable
 from ..config import Config
 from ._faces import (
+    capture_size,
     center_crop_geom,
+    create_detector,
     crop_geom,
     filter_detections,
     median_face,
@@ -34,22 +37,36 @@ def _detect_cuts(src_video: Path, cfg: Config) -> list[float]:
     """
     thr = float(cfg.reframe_scene_threshold)
     proc = subprocess.run(
-        [resolve_executable("ffmpeg"), "-i", str(src_video),
-         "-filter:v", f"select='gt(scene,{thr})',showinfo",
-         "-f", "null", "-"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        [
+            resolve_executable("ffmpeg"),
+            "-i",
+            str(src_video),
+            "-filter:v",
+            f"select='gt(scene,{thr})',showinfo",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode:
         # No cuts means one shot, so say why this clip gets a single crop.
-        log.warning("Scene detection failed for %s (exit %d); framing it as one shot",
-                    src_video.name, proc.returncode)
+        log.warning(
+            "Scene detection failed for %s (exit %d); framing it as one shot",
+            src_video.name,
+            proc.returncode,
+        )
     # showinfo writes to stderr.
     cuts = sorted({float(m) for m in _SHOWINFO_PTS.findall(proc.stderr)})
     return [t for t in cuts if t > 0.0]
 
 
-def _shot_boundaries(cuts: list[float], duration: float,
-                     min_shot: float) -> list[tuple[float, float]]:
+def _shot_boundaries(
+    cuts: list[float], duration: float, min_shot: float
+) -> list[tuple[float, float]]:
     """Turn cut timestamps into [start, end) shot spans, merging shots shorter
     than ``min_shot`` into their predecessor so tiny flickers don't fragment the
     filtergraph."""
@@ -70,9 +87,9 @@ def _shot_boundaries(cuts: list[float], duration: float,
     return shots
 
 
-def _per_shot_crops(cap, detector, shots: list[tuple[float, float]], fps: float,
-                    src_w: int, src_h: int,
-                    cfg: Config) -> list[tuple[int, int, int, int]]:
+def _per_shot_crops(
+    cap, detector, shots: list[tuple[float, float]], fps: float, src_w: int, src_h: int, cfg: Config
+) -> list[tuple[int, int, int, int]]:
     """One crop window per shot, framed on whoever that shot is pointed at.
 
     A shot the detector finds nobody in gets the center crop rather than the
@@ -80,10 +97,10 @@ def _per_shot_crops(cap, detector, shots: list[tuple[float, float]], fps: float,
     position that is not there any more.
     """
     crops: list[tuple[int, int, int, int]] = []
-    for (a, b) in shots:
-        raw = sample_faces(cap, detector, cfg,
-                            start_frame=int(round(a * fps)),
-                            end_frame=int(round(b * fps)))
+    for a, b in shots:
+        raw = sample_faces(
+            cap, detector, cfg, start_frame=int(round(a * fps)), end_frame=int(round(b * fps))
+        )
         if raw:
             used = filter_detections(raw, src_w, src_h, cfg)
             avg_x, avg_y, avg_h = median_face(used)
@@ -93,8 +110,9 @@ def _per_shot_crops(cap, detector, shots: list[tuple[float, float]], fps: float,
     return crops
 
 
-def _cut_aware_filtergraph(shots: list[tuple[float, float]],
-                           crops: list[tuple[int, int, int, int]]) -> str:
+def _cut_aware_filtergraph(
+    shots: list[tuple[float, float]], crops: list[tuple[int, int, int, int]]
+) -> str:
     """Trim each shot, crop it to its own window, scale, then concat the lot.
 
     Video only (`a=0`): the audio is mapped straight from the source as one
@@ -128,12 +146,8 @@ def reframe_one_cut_aware(src_video: Path, out_video: Path, cfg: Config) -> None
     import cv2  # lazy import
 
     cap = open_capture(src_video)
-    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    src_w, src_h = capture_size(cap, src_video)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    if src_w == 0 or src_h == 0:
-        cap.release()
-        raise RuntimeError(f"Invalid video dimensions for {src_video}")
 
     duration = probe_duration(src_video)
     min_shot = float(cfg.reframe_min_shot_seconds)
@@ -144,20 +158,19 @@ def reframe_one_cut_aware(src_video: Path, out_video: Path, cfg: Config) -> None
     # the output matches the single-speaker pipeline exactly.
     if len(shots) <= 1:
         cap.release()
-        log.info("Cut-aware %s: no camera cuts found; using static crop",
-                 src_video.name)
+        log.info("Cut-aware %s: no camera cuts found; using static crop", src_video.name)
         reframe_one(src_video, out_video, cfg)
         return
 
-    detector = cv2.FaceDetectorYN.create(
-        str(cfg.yunet_model_path), "", (src_w, src_h),
-        cfg.yunet_score_threshold, 0.3, 5000,
-    )
+    detector = create_detector(cfg, src_w, src_h)
     crops = _per_shot_crops(cap, detector, shots, fps, src_w, src_h, cfg)
     cap.release()
 
-    log.info("Cut-aware %s: %d cuts -> %d shots, per-shot crops computed",
-             src_video.name, len(cuts), len(shots))
+    log.info(
+        "Cut-aware %s: %d cuts -> %d shots, per-shot crops computed",
+        src_video.name,
+        len(cuts),
+        len(shots),
+    )
 
-    run_ffmpeg_filter_complex(src_video, out_video,
-                               _cut_aware_filtergraph(shots, crops))
+    run_ffmpeg_filter_complex(src_video, out_video, _cut_aware_filtergraph(shots, crops))

@@ -1,12 +1,18 @@
 """Face sampling, detection filtering and crop geometry shared by the
 reframe modes."""
+
 from __future__ import annotations
 
 import logging
 import statistics
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..config import Config
+
+if TYPE_CHECKING:
+    import cv2
+    from cv2.typing import MatLike
 
 log = logging.getLogger(__name__)
 
@@ -14,7 +20,7 @@ log = logging.getLogger(__name__)
 Detection = tuple[float, float, float, float]
 
 
-def open_capture(src_video: Path):
+def open_capture(src_video: Path) -> cv2.VideoCapture:
     import cv2  # lazy import
 
     if not src_video.exists():
@@ -25,8 +31,52 @@ def open_capture(src_video: Path):
     return cap
 
 
-def sample_faces(cap, detector, cfg: Config,
-                  start_frame: int = 0, end_frame: int | None = None) -> list[Detection]:
+def capture_size(cap: cv2.VideoCapture, src_video: Path) -> tuple[int, int]:
+    """(width, height) of an open capture; releases it and raises if either is 0."""
+    import cv2  # lazy import
+
+    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    if src_w == 0 or src_h == 0:
+        cap.release()
+        raise RuntimeError(f"Invalid video dimensions for {src_video}")
+    return src_w, src_h
+
+
+def create_detector(cfg: Config, width: int, height: int) -> cv2.FaceDetectorYN:
+    """YuNet face detector sized for a `width` x `height` input."""
+    import cv2  # lazy import
+
+    return cv2.FaceDetectorYN.create(
+        str(cfg.yunet_model_path),
+        "",
+        (width, height),
+        cfg.yunet_score_threshold,
+        0.3,
+        5000,
+    )
+
+
+def best_detection(faces: MatLike | None, cfg: Config) -> Detection | None:
+    """The highest-scoring face of one detector result as (cx, cy, h, score),
+    or None when there is none or it scores under the YuNet threshold."""
+    if faces is None or len(faces) == 0:
+        return None
+    best = max(faces, key=lambda f: f[-1])
+    score = float(best[-1])
+    if score < cfg.yunet_score_threshold:
+        return None
+    x, y, w, h = float(best[0]), float(best[1]), float(best[2]), float(best[3])
+    return (x + w / 2.0, y + h / 2.0, h, score)
+
+
+def sample_faces(
+    cap: cv2.VideoCapture,
+    detector: cv2.FaceDetectorYN,
+    cfg: Config,
+    start_frame: int = 0,
+    end_frame: int | None = None,
+) -> list[Detection]:
     """Run YuNet over [start_frame, end_frame) and return the most-confident
     face per sampled frame as (cx, cy, h, score)."""
     import cv2  # lazy import
@@ -44,19 +94,16 @@ def sample_faces(cap, detector, cfg: Config,
             break
         if (frame_idx - start_frame) % sample == 0:
             _, faces = detector.detect(frame)
-            if faces is not None and len(faces) > 0:
-                best = max(faces, key=lambda f: f[-1])
-                score = float(best[-1])
-                if score >= cfg.yunet_score_threshold:
-                    x, y, w, h = (float(best[0]), float(best[1]),
-                                  float(best[2]), float(best[3]))
-                    raw.append((x + w / 2.0, y + h / 2.0, h, score))
+            det = best_detection(faces, cfg)
+            if det is not None:
+                raw.append(det)
         frame_idx += 1
     return raw
 
 
-def filter_detections(raw: list[Detection], src_w: int, src_h: int,
-                       cfg: Config, label: str = "") -> list[Detection]:
+def filter_detections(
+    raw: list[Detection], src_w: int, src_h: int, cfg: Config, label: str = ""
+) -> list[Detection]:
     """Robust filtering: absolute-height floor -> biggest-face-wins ->
     IQR outlier rejection -> small-set fallback. Returns the set to take the
     median of (never empty if raw was non-empty)."""
@@ -97,8 +144,11 @@ def filter_detections(raw: list[Detection], src_w: int, src_h: int,
     used = filt2
     if len(used) < 8:
         if label:
-            log.warning("%s: only %d viable detections after filtering; "
-                        "falling back to looser set.", label, len(used))
+            log.warning(
+                "%s: only %d viable detections after filtering; falling back to looser set.",
+                label,
+                len(used),
+            )
         used = filt0 if len(filt0) >= 8 else (filt0 or raw)
     return used
 
@@ -110,13 +160,16 @@ def median_face(used: list[Detection]) -> tuple[float, float, float]:
     per-axis over the same set is the one statistic all three reframe modes
     agree on.
     """
-    return (statistics.median(d[0] for d in used),
-            statistics.median(d[1] for d in used),
-            statistics.median(d[2] for d in used))
+    return (
+        statistics.median(d[0] for d in used),
+        statistics.median(d[1] for d in used),
+        statistics.median(d[2] for d in used),
+    )
 
 
-def crop_geom(avg_face_x: float, avg_face_y: float, avg_face_h: float,
-               src_w: int, src_h: int, cfg: Config) -> tuple[int, int, int, int]:
+def crop_geom(
+    avg_face_x: float, avg_face_y: float, avg_face_h: float, src_w: int, src_h: int, cfg: Config
+) -> tuple[int, int, int, int]:
     """Compute (crop_w, crop_h, crop_x, crop_y) ints placing the face at the
     configured target position/height in the 1080x1920 output, clamped to the
     source. Mirrors the original static-crop math exactly."""
@@ -142,8 +195,7 @@ def crop_geom(avg_face_x: float, avg_face_y: float, avg_face_h: float,
     crop_x = max(0.0, min(crop_x, src_w - crop_w_src))
     crop_y = max(0.0, min(crop_y, src_h - crop_h_src))
 
-    return (int(round(crop_w_src)), int(round(crop_h_src)),
-            int(round(crop_x)), int(round(crop_y)))
+    return (int(round(crop_w_src)), int(round(crop_h_src)), int(round(crop_x)), int(round(crop_y)))
 
 
 def center_crop_geom(src_w: int, src_h: int) -> tuple[int, int, int, int]:

@@ -8,12 +8,18 @@ target face height is 614.4 output px and the target face center is y=768.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+from types import SimpleNamespace
 
+import cv2
 import pytest
 
 from shortsmith.config import Config
 from shortsmith.reframe._faces import (
+    best_detection,
+    capture_size,
     center_crop_geom,
+    create_detector,
     crop_geom,
     filter_detections,
     median_face,
@@ -196,3 +202,61 @@ def test_sample_faces_stops_at_end_frame():
     det = _FakeDetector([0.9] * 10)
     sample_faces(_FakeCap(10), det, CFG, end_frame=4)
     assert det.seen == [0, 3]
+
+
+# ---------------------------------------------------------------------------
+# best_detection, capture_size, create_detector
+# ---------------------------------------------------------------------------
+
+
+def test_best_detection_picks_the_top_score_as_center_and_height():
+    faces = [[0.0, 0.0, 10.0, 10.0, 0.8], [100.0, 40.0, 60.0, 80.0, 0.95]]
+    assert best_detection(faces, CFG) == (130.0, 80.0, 80.0, pytest.approx(0.95))
+
+
+@pytest.mark.parametrize(
+    ("faces", "expected"),
+    [
+        (None, None),
+        ([], None),
+        ([[0.0, 0.0, 10.0, 10.0, 0.69]], None),  # just under the 0.7 threshold
+        ([[0.0, 0.0, 10.0, 10.0, 0.7]], (5.0, 5.0, 10.0, 0.7)),  # inclusive
+    ],
+)
+def test_best_detection_edges(faces, expected):
+    assert best_detection(faces, CFG) == expected
+
+
+class _SizedCap:
+    def __init__(self, w: int, h: int):
+        self.size = {cv2.CAP_PROP_FRAME_WIDTH: w, cv2.CAP_PROP_FRAME_HEIGHT: h}
+        self.released = False
+
+    def get(self, prop):
+        return self.size[prop]
+
+    def release(self):
+        self.released = True
+
+
+def test_capture_size_returns_ints():
+    assert capture_size(_SizedCap(1920.0, 1080.0), Path("a.mp4")) == (1920, 1080)
+
+
+@pytest.mark.parametrize(("w", "h"), [(0, 1080), (1920, 0)])
+def test_capture_size_releases_and_raises_on_a_zero_side(w, h):
+    cap = _SizedCap(w, h)
+    with pytest.raises(RuntimeError, match=r"Invalid video dimensions for a\.mp4"):
+        capture_size(cap, Path("a.mp4"))
+    assert cap.released
+
+
+def test_create_detector_passes_model_size_and_thresholds(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        cv2,
+        "FaceDetectorYN",
+        SimpleNamespace(create=lambda *a: calls.append(a) or "detector"),
+    )
+    assert create_detector(CFG, 640, 360) == "detector"
+    assert calls == [(str(CFG.yunet_model_path), "", (640, 360), 0.7, 0.3, 5000)]

@@ -1,11 +1,20 @@
 """Static crop: one window for the whole clip (single-speaker talking head)."""
+
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
 from ..config import Config
-from ._faces import crop_geom, filter_detections, median_face, open_capture, sample_faces
+from ._faces import (
+    capture_size,
+    create_detector,
+    crop_geom,
+    filter_detections,
+    median_face,
+    open_capture,
+    sample_faces,
+)
 from ._ffmpeg import ffmpeg_center_crop, run_ffmpeg_vf
 
 log = logging.getLogger(__name__)
@@ -21,19 +30,9 @@ def reframe_one(src_video: Path, out_video: Path, cfg: Config) -> None:
     if not cfg.yunet_model_path.exists():
         raise FileNotFoundError(f"YuNet model not found at {cfg.yunet_model_path}")
 
-    import cv2  # lazy import
-
     cap = open_capture(src_video)
-    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    if src_w == 0 or src_h == 0:
-        cap.release()
-        raise RuntimeError(f"Invalid video dimensions for {src_video}")
-
-    detector = cv2.FaceDetectorYN.create(
-        str(cfg.yunet_model_path), "", (src_w, src_h),
-        cfg.yunet_score_threshold, 0.3, 5000,
-    )
+    src_w, src_h = capture_size(cap, src_video)
+    detector = create_detector(cfg, src_w, src_h)
     raw = sample_faces(cap, detector, cfg)
     cap.release()
 
@@ -46,9 +45,19 @@ def reframe_one(src_video: Path, out_video: Path, cfg: Config) -> None:
     avg_x, avg_y, avg_h = median_face(used)
     cw, ch, cx, cy = crop_geom(avg_x, avg_y, avg_h, src_w, src_h, cfg)
 
-    log.info("Reframe %s: %d raw -> %d filt, src face=(%.0f,%.0f,h=%.0f) "
-             "crop=(%d,%d,%dx%d)", src_video.name, len(raw), len(used),
-             avg_x, avg_y, avg_h, cx, cy, cw, ch)
+    log.info(
+        "Reframe %s: %d raw -> %d filt, src face=(%.0f,%.0f,h=%.0f) crop=(%d,%d,%dx%d)",
+        src_video.name,
+        len(raw),
+        len(used),
+        avg_x,
+        avg_y,
+        avg_h,
+        cx,
+        cy,
+        cw,
+        ch,
+    )
 
     vf = f"crop={cw}:{ch}:{cx}:{cy},scale=1080:1920:flags=lanczos"
     run_ffmpeg_vf(src_video, out_video, vf)

@@ -33,6 +33,7 @@ Robustness rules for the static crop (v2), reused per-shot by the cut-aware path
   to a center crop.
 - Use a robust statistic (median) of the filtered detections.
 """
+
 from __future__ import annotations
 
 import logging
@@ -71,7 +72,10 @@ def reframe_all(
         try:
             if layout in ("split-stack", "auto"):
                 band = reframe_one_split_stack(
-                    src, out, cfg, required=(layout == "split-stack"),
+                    src,
+                    out,
+                    cfg,
+                    required=(layout == "split-stack"),
                     preset=m.get("layout_preset"),
                 )
                 if band is not None:
@@ -89,8 +93,9 @@ def reframe_all(
                 reframe_one(src, out, cfg)
             m["vertical_path"] = str(out)
         except Exception as e:
-            log.warning("Reframe failed for clip %d (%s); using center crop",
-                        rank, _ffmpeg_reason(e))
+            log.warning(
+                "Reframe failed for clip %d (%s); using center crop", rank, _ffmpeg_reason(e)
+            )
             try:
                 ffmpeg_center_crop(src, out)
             except Exception as e2:  # noqa: BLE001
@@ -98,8 +103,12 @@ def reframe_all(
                 # clip's failure, not the batch's: leave vertical_path unset and
                 # let step 8 ship the 16:9 cut rather than abandoning every
                 # clip that comes after this one.
-                log.error("Center-crop fallback also failed for clip %d (%s); "
-                          "shipping the un-reframed clip", rank, _ffmpeg_reason(e2))
+                log.error(
+                    "Center-crop fallback also failed for clip %d (%s); "
+                    "shipping the un-reframed clip",
+                    rank,
+                    _ffmpeg_reason(e2),
+                )
                 continue
             m["vertical_path"] = str(out)
 

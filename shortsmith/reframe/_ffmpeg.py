@@ -1,4 +1,5 @@
 """ffmpeg encode calls shared by every reframe mode."""
+
 from __future__ import annotations
 
 import subprocess
@@ -16,14 +17,22 @@ _ENCODE_ARGS = [*_X264_ARGS, "-g", "30", "-keyint_min", "30", *_MUX_ARGS]
 
 def run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
     subprocess.run(
-        [resolve_executable("ffmpeg"), "-y", "-i", str(src_video), "-vf", vf,
-         *_ENCODE_ARGS, str(out_video)],
-        check=True, capture_output=True,
+        [
+            resolve_executable("ffmpeg"),
+            "-y",
+            "-i",
+            str(src_video),
+            "-vf",
+            vf,
+            *_ENCODE_ARGS,
+            str(out_video),
+        ],
+        check=True,
+        capture_output=True,
     )
 
 
-def run_ffmpeg_filter_complex(src_video: Path, out_video: Path,
-                               filtergraph: str) -> None:
+def run_ffmpeg_filter_complex(src_video: Path, out_video: Path, filtergraph: str) -> None:
     """Encode the filtergraph's [outv] beside the source's own audio.
 
     Exactly one `-i` and one audio mapping: passing the file twice is what
@@ -31,19 +40,39 @@ def run_ffmpeg_filter_complex(src_video: Path, out_video: Path,
     copy of the same track.
     """
     subprocess.run(
-        [resolve_executable("ffmpeg"), "-y", "-i", str(src_video),
-         "-filter_complex", filtergraph,
-         "-map", "[outv]", "-map", "0:a?",
-         *_ENCODE_ARGS, str(out_video)],
-        check=True, capture_output=True,
+        [
+            resolve_executable("ffmpeg"),
+            "-y",
+            "-i",
+            str(src_video),
+            "-filter_complex",
+            filtergraph,
+            "-map",
+            "[outv]",
+            "-map",
+            "0:a?",
+            *_ENCODE_ARGS,
+            str(out_video),
+        ],
+        check=True,
+        capture_output=True,
     )
 
 
 def ffmpeg_center_crop(src_video: Path, out_video: Path) -> None:
     """Dumb fallback: center-crop 9:16 strip."""
     subprocess.run(
-        [resolve_executable("ffmpeg"), "-y", "-i", str(src_video),
-         "-vf", "crop=ih*9/16:ih,scale=1080:1920:flags=lanczos",
-         *_X264_ARGS, *_MUX_ARGS, str(out_video)],
-        check=True, capture_output=True,
+        [
+            resolve_executable("ffmpeg"),
+            "-y",
+            "-i",
+            str(src_video),
+            "-vf",
+            "crop=ih*9/16:ih,scale=1080:1920:flags=lanczos",
+            *_X264_ARGS,
+            *_MUX_ARGS,
+            str(out_video),
+        ],
+        check=True,
+        capture_output=True,
     )

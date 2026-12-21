@@ -1,4 +1,5 @@
 """Split-stack crop: gallery view with both speakers on screen at once."""
+
 from __future__ import annotations
 
 import logging
@@ -8,7 +9,14 @@ from .. import gallery
 from ..config import Config
 from ..layouts import LayoutSpec, load_preset
 from ..records import CaptionBand
-from ._faces import Detection, filter_detections, median_face, open_capture
+from ._faces import (
+    Detection,
+    best_detection,
+    create_detector,
+    filter_detections,
+    median_face,
+    open_capture,
+)
 from ._ffmpeg import run_ffmpeg_filter_complex
 
 log = logging.getLogger(__name__)
@@ -30,7 +38,9 @@ def _grab_gray_frame(src_video: Path, at_frac: float = 0.5):
 
 
 def _sample_faces_in_tiles(
-    src_video: Path, tiles: list[gallery.Rect], cfg: Config,
+    src_video: Path,
+    tiles: list[gallery.Rect],
+    cfg: Config,
     sample_every: int = 0,
 ) -> list[list[Detection]]:
     """One decode pass, detecting faces inside each tile separately.
@@ -40,15 +50,7 @@ def _sample_faces_in_tiles(
     being confused for one another, and gives the detector a sensibly-sized
     input. Returned coordinates are TILE-LOCAL.
     """
-    import cv2  # lazy import
-
-    detectors = [
-        cv2.FaceDetectorYN.create(
-            str(cfg.yunet_model_path), "", (t.w, t.h),
-            cfg.yunet_score_threshold, 0.3, 5000,
-        )
-        for t in tiles
-    ]
+    detectors = [create_detector(cfg, t.w, t.h) for t in tiles]
     # Nobody moves much in a webcam grid, so sample far less often than the
     # motion-tracking path needs.
     sample = max(1, sample_every or cfg.reframe_sample_every * 4)
@@ -62,15 +64,11 @@ def _sample_faces_in_tiles(
             break
         if idx % sample == 0:
             for i, t in enumerate(tiles):
-                sub = frame[t.y:t.y + t.h, t.x:t.x + t.w]
+                sub = frame[t.y : t.y + t.h, t.x : t.x + t.w]
                 _, faces = detectors[i].detect(sub)
-                if faces is not None and len(faces) > 0:
-                    best = max(faces, key=lambda f: f[-1])
-                    score = float(best[-1])
-                    if score >= cfg.yunet_score_threshold:
-                        x, y, w, h = (float(best[0]), float(best[1]),
-                                      float(best[2]), float(best[3]))
-                        out[i].append((x + w / 2.0, y + h / 2.0, h, score))
+                det = best_detection(faces, cfg)
+                if det is not None:
+                    out[i].append(det)
         idx += 1
     cap.release()
     return out
@@ -103,8 +101,7 @@ def _split_stack_filtergraph(
     ]
     for i, (crop, panel) in enumerate(zip(crops, panels, strict=True)):
         parts.append(
-            f"[s{i}]{crop.ffmpeg_crop},"
-            f"scale={panel.w}:{panel.h}:flags=lanczos,setsar=1[p{i}]"
+            f"[s{i}]{crop.ffmpeg_crop},scale={panel.w}:{panel.h}:flags=lanczos,setsar=1[p{i}]"
         )
 
     prev = "bgv"
@@ -114,15 +111,15 @@ def _split_stack_filtergraph(
         prev = nxt
 
     boxes = ",".join(
-        f"drawbox=x={p.x}:y={p.y}:w={p.w}:h={p.h}:color={border}:t={border_px}"
-        for p in panels
+        f"drawbox=x={p.x}:y={p.y}:w={p.w}:h={p.h}:color={border}:t={border_px}" for p in panels
     )
     parts.append(f"[{prev}]{boxes},format=yuv420p[outv]")
     return ";".join(parts)
 
 
-def _resolve_tiles(frame, spec: LayoutSpec, label: str,
-                   required: bool) -> list[gallery.Rect] | None:
+def _resolve_tiles(
+    frame, spec: LayoutSpec, label: str, required: bool
+) -> list[gallery.Rect] | None:
     """The two speaker tiles for this source, top panel first.
 
     A preset may pin the tile geometry measured off the real source. That skips
@@ -149,8 +146,11 @@ def _resolve_tiles(frame, spec: LayoutSpec, label: str,
 
 
 def _split_stack_crops(
-    per_tile: list[list[Detection]], tiles: list[gallery.Rect],
-    spec: LayoutSpec, cfg: Config, label: str,
+    per_tile: list[list[Detection]],
+    tiles: list[gallery.Rect],
+    spec: LayoutSpec,
+    cfg: Config,
+    label: str,
 ) -> tuple[list[gallery.Rect], float]:
     """One square crop per tile, plus the shared face-height target used.
 
@@ -166,8 +166,7 @@ def _split_stack_crops(
         if not raw:
             medians.append(None)
             continue
-        used = filter_detections(raw, tiles[i].w, tiles[i].h, cfg,
-                                  label=f"{label} tile{i}")
+        used = filter_detections(raw, tiles[i].w, tiles[i].h, cfg, label=f"{label} tile{i}")
         mx, my, mh = median_face(used)
         medians.append((mx, my, mh))
         naturals.append(mh / max(1.0, float(min(tiles[i].w, tiles[i].h))))
@@ -179,19 +178,22 @@ def _split_stack_crops(
     crops: list[gallery.Rect] = []
     for i, med in enumerate(medians):
         if med is None:
-            log.warning("%s: no face found in tile %d; centering that panel",
-                        label, i)
+            log.warning("%s: no face found in tile %d; centering that panel", label, i)
             crops.append(gallery.center_square_in_tile(tiles[i]))
             continue
         mx, my, mh = med
         crop = gallery.square_crop_in_tile(
-            mx, my, mh, tiles[i],
+            mx,
+            my,
+            mh,
+            tiles[i],
             face_height_frac=target,
             face_target_y=spec.face_target_y(i),
         )
         if spec.avoid_badge:
             crop = gallery.avoid_corner_badge(
-                crop, tiles[i],
+                crop,
+                tiles[i],
                 badge_w_frac=spec.badge_w_frac,
                 badge_h_frac=spec.badge_h_frac,
             )
@@ -200,7 +202,10 @@ def _split_stack_crops(
 
 
 def reframe_one_split_stack(
-    src_video: Path, out_video: Path, cfg: Config, required: bool = True,
+    src_video: Path,
+    out_video: Path,
+    cfg: Config,
+    required: bool = True,
     preset: str | None = None,
 ) -> CaptionBand | None:
     """Reframe a gallery-view two-speaker source into stacked squares.
@@ -228,11 +233,16 @@ def reframe_one_split_stack(
     per_tile = _sample_faces_in_tiles(src_video, tiles, cfg, spec.sample_every)
     crops, target = _split_stack_crops(per_tile, tiles, spec, cfg, src_video.name)
 
-    log.info("Split-stack %s [%s]: tiles=%s target_face=%.2f crops=%s band=%s",
-             src_video.name, spec.name, [(t.w, t.h) for t in tiles], target,
-             [(c.w, c.x, c.y) for c in crops], layout.caption_band)
+    log.info(
+        "Split-stack %s [%s]: tiles=%s target_face=%.2f crops=%s band=%s",
+        src_video.name,
+        spec.name,
+        [(t.w, t.h) for t in tiles],
+        target,
+        [(c.w, c.x, c.y) for c in crops],
+        layout.caption_band,
+    )
 
-    run_ffmpeg_filter_complex(
-        src_video, out_video, _split_stack_filtergraph(crops, layout, spec))
+    run_ffmpeg_filter_complex(src_video, out_video, _split_stack_filtergraph(crops, layout, spec))
 
     return layout.caption_band
