@@ -29,6 +29,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 
 from shortsmith import sfx
 from shortsmith._media import probe_duration as _probe_duration
@@ -150,9 +151,9 @@ def _sfx_work_dirs(slugs: set[str] | None) -> Iterator[Path]:
 
 
 def _mix_clip_sfx(cfg: Config, sfx_map: dict[str, list[Path]], work_name: str, clip: ClipSpec,
-                  words_path: str | None, found: tuple[Path, Path],
-                  failed: list[str], state_errors: list[str]) -> bool:
-    """Mix SFX into one short. On failure, hold its export, record it, return False."""
+                  words_path: str | None, found: tuple[Path, Path]
+                  ) -> Literal["ok", "failed", "state_error"]:
+    """Mix SFX into one short. On failure, hold its export and say which kind."""
     proj, final = found
     try:
         words = load_optional_manifest_words(words_path)
@@ -160,16 +161,14 @@ def _mix_clip_sfx(cfg: Config, sfx_map: dict[str, list[Path]], work_name: str, c
         log.error("Cannot load words for %s/short-%02d from %s: %s",
                   work_name, clip["rank"], words_path, exc)
         finalize_exports.hold_project_export(work_name, proj.name)
-        state_errors.append(f"{work_name}/{proj.name}")
-        return False
+        return "state_error"
     try:
         dur = _probe_duration(final)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         # A guessed 0.0 would stack every SFX on frame 1, so hold the export.
         log.error("Cannot read the duration of %s: %s", final, exc)
         finalize_exports.hold_project_export(work_name, proj.name)
-        failed.append(f"{work_name}/{proj.name}")
-        return False
+        return "failed"
     events = sfx.plan_events(clip, words, sfx_map, cfg, dur)
     rdir = proj / "renders"
     rdir.mkdir(parents=True, exist_ok=True)
@@ -182,23 +181,21 @@ def _mix_clip_sfx(cfg: Config, sfx_map: dict[str, list[Path]], work_name: str, c
         log.error("  SFX failed for %s: %s", proj.name, exc)
         mixed = False
     if mixed:
-        return True
+        return "ok"
     finalize_exports.hold_project_export(work_name, proj.name)
     tmp.unlink(missing_ok=True)
-    failed.append(f"{work_name}/{proj.name}")
-    return False
+    return "failed"
 
 
 def phase1_sfx(cfg: Config, sfx_map: dict[str, list[Path]], slugs: set[str] | None = None) -> int:
     applied = skipped = 0
-    failed: list[str] = []
-    state_errors: list[str] = []
+    errors: dict[str, list[str]] = {"failed": [], "state_error": []}
     for wd in _sfx_work_dirs(slugs):
         try:
             clips, wbyrank = load_sfx_state(wd)
         except (OSError, ValueError) as exc:
             log.error("Cannot load SFX state for %s: %s", wd, exc)
-            state_errors.append(wd.name)
+            errors["state_error"].append(wd.name)
             continue
         if not clips:
             continue
@@ -207,20 +204,23 @@ def phase1_sfx(cfg: Config, sfx_map: dict[str, list[Path]], slugs: set[str] | No
             if not fr:
                 skipped += 1
                 continue
-            if _mix_clip_sfx(cfg, sfx_map, wd.name, clip, wbyrank.get(clip["rank"]),
-                             fr, failed, state_errors):
+            result = _mix_clip_sfx(cfg, sfx_map, wd.name, clip, wbyrank.get(clip["rank"]), fr)
+            if result == "ok":
                 applied += 1
+            else:
+                errors[result].append(f"{wd.name}/{fr[0].name}")
         if applied and applied % 50 == 0:
             log.info("  SFX applied to %d shorts so far...", applied)
     log.info("Phase 1 done: SFX applied=%d, skipped(no render)=%d", applied, skipped)
-    errors = []
-    if state_errors:
-        errors.append("SFX state failed for: " + ", ".join(state_errors) + ". Fix the project state and retry.")
-    if failed:
-        errors.append("SFX failed for: " + ", ".join(failed)
-                      + ". Previous exports were held; retry or use --skip-sfx.")
-    if errors:
-        raise RuntimeError(" ".join(errors))
+    messages = []
+    if errors["state_error"]:
+        messages.append("SFX state failed for: " + ", ".join(errors["state_error"])
+                        + ". Fix the project state and retry.")
+    if errors["failed"]:
+        messages.append("SFX failed for: " + ", ".join(errors["failed"])
+                        + ". Previous exports were held; retry or use --skip-sfx.")
+    if messages:
+        raise RuntimeError(" ".join(messages))
     return applied
 
 

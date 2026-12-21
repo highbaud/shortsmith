@@ -53,7 +53,7 @@ def _entity_names(entity: dict) -> list[str]:
 
 
 def _entity_matches(entity: dict, query: str, *, place: bool) -> bool:
-    """A place needs coordinates and is not a person; an organization needs a website."""
+    """The label or an alias must equal the query. A place needs coordinates and is not a person; an organization needs a website."""
     if source_evidence.normalize_text(query) not in {
         source_evidence.normalize_text(name) for name in _entity_names(entity)
     }:

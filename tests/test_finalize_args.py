@@ -23,6 +23,13 @@ def _stub_sfx_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(finalize.sfx, "load_sfx_map", lambda: {"swipe-in": [Path("x.wav")]})
 
 
+@pytest.fixture(autouse=True)
+def _isolated_render_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """main() runs the disk guard, which would mkdir the real <kit>/renders."""
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", tmp_path / "renders")
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", tmp_path / "renders" / "_all")
+
+
 def _run(*args) -> int:
     with patch.object(sys, "argv", ["finalize.py", *args]):
         return finalize.main()

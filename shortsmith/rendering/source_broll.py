@@ -170,8 +170,8 @@ def _load_provenance_records(short_dir: Path, transcript: str) -> list[dict]:
         return []
 
 
-def _check_cached_file(record: dict, slide: dict, short_dir: Path) -> None:
-    path = (short_dir / slide["src"]).resolve()
+def _check_cached_file(record: dict, short_dir: Path) -> None:
+    path = (short_dir / record["slide"]["src"]).resolve()
     if not path.is_relative_to(short_dir.resolve()) or not path.is_file() or not _raster(path):
         raise ValueError("Cached source file is missing or outside the project")
     if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
@@ -191,7 +191,7 @@ def _has_official_proof(proof: dict) -> bool:
 
 def _validated_cached_slide(record: dict, short_dir: Path) -> dict:
     slide = record["slide"]
-    _check_cached_file(record, slide, short_dir)
+    _check_cached_file(record, short_dir)
     if (
         slide.get("source_kind") not in KINDS
         or slide.get("provenance", {}).get("verified") is not True
@@ -356,13 +356,13 @@ def _check_candidate(item: object, enabled: frozenset[str]) -> None:
 
 def _cached_or_resolved_slide(
     item: dict,
+    key: str,
     cached: dict[str, dict],
     short_dir: Path,
     timing: tuple[float, float],
     words: Sequence[TranscriptWord],
     offline: bool,
 ) -> dict:
-    key = _key(item)
     if key not in cached:
         if offline:
             raise ValueError("Offline: no verified local source cache")
@@ -383,6 +383,7 @@ def _cached_or_resolved_slide(
 
 def _save_results(
     short_dir: Path,
+    *,
     transcript: str,
     records: list,
     written: list[dict],
@@ -463,7 +464,7 @@ def generate(
             timing = source_evidence.resolve_source_timing(item, words, gaps)
             if _overlaps_slide(timing, slides):
                 continue
-            slide = _cached_or_resolved_slide(item, cached, short_dir, timing, words, offline)
+            slide = _cached_or_resolved_slide(item, key, cached, short_dir, timing, words, offline)
             provenance = {**slide["provenance"], "transcript_sha256": transcript}
             slide = {**slide, "provenance": provenance}
             slides.append(slide)
@@ -480,6 +481,6 @@ def generate(
         except Exception as exc:
             log.warning("Source B-roll skipped: %s", exc)
             review.append({"candidate": item, "status": "skipped", "reason": str(exc)})
-    if not _save_results(short_dir, transcript, records, written, review, offline, discovery):
-        return []
-    return slides
+    saved = _save_results(short_dir, transcript=transcript, records=records, written=written,
+                          review=review, offline=offline, discovery=discovery)
+    return slides if saved else []

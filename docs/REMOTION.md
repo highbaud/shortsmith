@@ -76,7 +76,7 @@ Candidates are ranked to prefer the entity's designated portrait (P18) and solo 
 
 Verified photos are cached repo-wide in `assets/people/` (not per-short), so a person looks identical in every short and one correction sticks everywhere. [`assets/people/people.json`](../assets/people/people.json) is the audit trail: name → QID, Commons filename, and why it was chosen.
 
-The renderer re-verifies too. `render_remotion._broll_spec.merge_broll` hands every auto person slide to `gen_broll.verify_person_slides()`, which resolves the name again (cache first, Wikidata otherwise) and rewrites `src` to the verified file, or drops the slide. Without this, a `broll.auto.json` written before verification existed kept pointing at its keyword-search photo, and a re-render baked it in again: the July 31 batch shipped Anna Schwartz as David Schwartz. Manual `broll.json` slides are not touched.
+The renderer re-verifies too. `render_remotion._broll_spec.merge_broll` hands every auto person slide to `broll_assets.verify_person_slides`, which resolves the name again (cache first, Wikidata otherwise) and rewrites `src` to the verified file, or drops the slide. Without this, a `broll.auto.json` written before verification existed kept pointing at its keyword-search photo, and a re-render baked it in again: the July 31 batch shipped Anna Schwartz as David Schwartz. Manual `broll.json` slides are not touched.
 
 ```bash
 uv run shortsmith-gen-broll --audit-people
