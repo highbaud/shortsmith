@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 from shortsmith import sfx
+from shortsmith._logging import setup_logging
 from shortsmith._media import probe_duration as _probe_duration
 from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import REPO_ROOT, Config
@@ -40,7 +41,7 @@ from shortsmith.records import ClipSpec
 from . import finalize_exports
 from .add_sfx import load_optional_manifest_words, load_sfx_state
 
-log = logging.getLogger("finalize")
+log = logging.getLogger(__name__)
 
 SHORTSMITH_ROOT = REPO_ROOT
 
@@ -174,17 +175,14 @@ def _mix_clip_sfx(cfg: Config, sfx_map: dict[str, list[Path]], work_name: str, c
     rdir.mkdir(parents=True, exist_ok=True)
     tmp, out = rdir / "_sfx_tmp.mp4", rdir / "final_sfx.mp4"
     try:
-        mixed = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
-        if mixed:
-            tmp.replace(out)
+        sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
+        tmp.replace(out)
     except (OSError, subprocess.SubprocessError) as exc:
         log.error("  SFX failed for %s: %s", proj.name, exc)
-        mixed = False
-    if mixed:
-        return "ok"
-    finalize_exports.hold_project_export(work_name, proj.name)
-    tmp.unlink(missing_ok=True)
-    return "failed"
+        finalize_exports.hold_project_export(work_name, proj.name)
+        tmp.unlink(missing_ok=True)
+        return "failed"
+    return "ok"
 
 
 def phase1_sfx(cfg: Config, sfx_map: dict[str, list[Path]], slugs: set[str] | None = None) -> int:
@@ -396,9 +394,7 @@ def _run_phases(args: argparse.Namespace, cfg: Config, sfx_map: dict[str, list[P
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
     args = _parse_args()
     slugs = set(args.slug) if args.slug else None
     if slugs:

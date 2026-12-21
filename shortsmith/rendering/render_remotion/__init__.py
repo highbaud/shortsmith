@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import shutil
 import sys
@@ -13,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith._process import SOURCE_TIMEOUT_S, run_command
 from shortsmith.config import REPO_ROOT, Config
 from shortsmith.records import TranscriptWord
@@ -36,6 +38,8 @@ from ._split_stack import (
     speaker_panels,
     split_stack_layout,
 )
+
+log = logging.getLogger(__name__)
 
 REMOTION_DIR = REPO_ROOT / "remotion"
 
@@ -205,7 +209,7 @@ def _finish(
         atomic_write(
             credits, json.dumps({"sources": source_slides}, indent=2, ensure_ascii=True) + "\n"
         )
-    print(f"Done: {out_path}")
+    log.info("Done: %s", out_path)
     if open_after:
         if sys.platform == "win32":
             os.startfile(out_path)
@@ -298,12 +302,12 @@ def render(
 
     props_file = _write_props(props)
 
-    print(f"Rendering {short_dir.name} -> {out_path.name}")
-    print(
-        f"  base={base_rel} ({duration:.1f}s)  captions={'on' if captions else 'off'} "
-        f"({platform})  overlays={len(overlays)}  broll={len(broll)}  palette={style}  "
-        f"band=[{band['top']:.2f},{band['bottom']:.2f}]  vfx={len(vfx_events)}  "
-        f"punches={len(ambient_punches)}"
+    log.info("Rendering %s -> %s", short_dir.name, out_path.name)
+    log.info(
+        "base=%s (%.1fs)  captions=%s (%s)  overlays=%d  broll=%d  palette=%s  "
+        "band=[%.2f,%.2f]  vfx=%d  punches=%d",
+        base_rel, duration, "on" if captions else "off", platform, len(overlays), len(broll),
+        style, band["top"], band["bottom"], len(vfx_events), len(ambient_punches),
     )
 
     _run_remotion(props_file, out_path, short_dir, base_abs, staged_base)
@@ -313,6 +317,7 @@ def render(
 
 
 def main() -> None:
+    setup_logging()
     ap = argparse.ArgumentParser(
         description="Render a shortsmith short with Remotion (layered on Hyperframes)."
     )

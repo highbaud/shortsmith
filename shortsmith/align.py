@@ -15,12 +15,17 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 from pathlib import Path
 
 from . import names, transcribe
 from ._files import atomic_write
-from ._process import SOURCE_TIMEOUT_S, json_events, resolve_executable
+from ._process import (
+    SOURCE_TIMEOUT_S,
+    TIMED_OUT_RETURNCODE,
+    json_events,
+    resolve_executable,
+    run_command,
+)
 from .config import WHISPERX_ALIGN_PROJECT, Config
 from .records import ClipManifest, TranscriptWord, current_media
 from .story_review import approval
@@ -30,7 +35,6 @@ log = logging.getLogger(__name__)
 
 def align_all(manifests: list[ClipManifest], cfg: Config) -> list[ClipManifest]:
     """Produce a `.words.json` next to each clip; set m['words_path']."""
-    # Build the job list (clip mp4 -> sibling words.json).
     jobs: list[tuple[ClipManifest, Path, Path]] = []
     for m in manifests:
         # Same fallback chain as every other step: resuming with --from-step 6
@@ -109,6 +113,7 @@ def _valid_alignment(path: Path) -> bool:
         words = transcribe.load_words(path)
         approval.require_valid_timing(words, [])
         for index, word in enumerate(words):
+            # Raw keys on purpose: names.word_text would turn text that is not a string into one.
             text = word.get("text") or word.get("word")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError(f"aligned word {index} needs nonempty text or word")
@@ -145,26 +150,24 @@ def _run_whisperx_batch(jobs: list[tuple[Path, Path]], cfg: Config) -> set[str]:
         raise FileNotFoundError(f"align_batch.py not found at {align_batch_py}")
 
     manifest = [{"in": str(src), "out": str(dst)} for src, dst in jobs]
-    proc = subprocess.Popen(
+    result = run_command(
         [resolve_executable("uv"), "run", "--project", str(WHISPERX_ALIGN_PROJECT), "python", str(align_batch_py)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        # tree=True: a timeout must also stop the python worker that uv started, or it
+        # keeps the GPU while the caller falls back to in-process faster-whisper.
+        timeout=SOURCE_TIMEOUT_S, tree=True, input=json.dumps(manifest),
+        capture_output=True, text=True, encoding="utf-8",
         env={**os.environ, "WHISPERX_INITIAL_PROMPT": cfg.whisper_initial_prompt or ""},
     )
-    try:
-        stdout, stderr = proc.communicate(input=json.dumps(manifest), timeout=SOURCE_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        # Leave nothing holding the GPU: the caller falls back to in-process
-        # faster-whisper, which would collide with an abandoned whisperx.
-        proc.kill()
-        proc.communicate()
-        raise
+    if result.returncode == TIMED_OUT_RETURNCODE:
+        raise RuntimeError(f"whisperx subprocess timed out after {SOURCE_TIMEOUT_S} s")
 
     ok: set[str] = set()
-    for evt in json_events(stdout):
+    for evt in json_events(result.stdout or ""):
         _handle_whisperx_event(evt, ok)
 
-    if proc.returncode != 0 and not ok:
-        raise RuntimeError(f"whisperx subprocess exit={proc.returncode}: {stderr[-300:]}")
+    if result.returncode != 0 and not ok:
+        stderr = (result.stderr or "")[-300:]
+        raise RuntimeError(f"whisperx subprocess exit={result.returncode}: {stderr}")
     return ok
 
 

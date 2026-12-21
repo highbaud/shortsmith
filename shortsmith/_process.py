@@ -21,6 +21,15 @@ SOURCE_TIMEOUT_S = 7200  # reads a whole source or renders; also the align batch
 TIMED_OUT_RETURNCODE = 124  # the exit code timeout(1) reports
 
 
+class CommandFailed(subprocess.SubprocessError):
+    """An external command ran and failed. The message is ready for a log line.
+
+    Failure contract for a function that runs a tool: return None on success and
+    raise on failure (this error, or what subprocess raises). The caller that owns
+    the batch catches OSError and subprocess.SubprocessError, logs once, and goes on.
+    """
+
+
 def find_windows_path_file(*names: str) -> Path:
     """Find an exact file name in explicit absolute PATH directories only."""
     if not names or any(not name or PureWindowsPath(name).name != name for name in names):
@@ -105,18 +114,21 @@ def run_tree(
     command: Sequence[str],
     *,
     timeout: float,
+    input: str | bytes | None = None,
     capture_output: bool = False,
     check: bool = False,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """subprocess.run for a tool that starts its own children: a timeout stops them all."""
+    if input is not None:
+        kwargs["stdin"] = subprocess.PIPE
     if capture_output:
         kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
     if sys.platform != "win32":
         kwargs["start_new_session"] = True  # own process group, so one signal reaches the children
     with subprocess.Popen(command, **kwargs) as process:
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(input=input, timeout=timeout)
         except BaseException as exc:  # a timeout or Ctrl+C: leave nothing running
             _kill_tree(process)
             stdout, stderr = process.communicate()

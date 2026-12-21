@@ -31,10 +31,12 @@ def reframe_one(src_video: Path, out_video: Path, cfg: Config) -> None:
         raise FileNotFoundError(f"YuNet model not found at {cfg.yunet_model_path}")
 
     cap = open_capture(src_video)
-    src_w, src_h = capture_size(cap, src_video)
-    detector = create_detector(cfg, src_w, src_h)
-    raw = sample_faces(cap, detector, cfg)
-    cap.release()
+    try:
+        src_w, src_h = capture_size(cap, src_video)
+        detector = create_detector(cfg, src_w, src_h)
+        raw = sample_faces(cap, detector, cfg)
+    finally:
+        cap.release()
 
     if not raw:
         log.warning("No faces detected in %s; using center crop", src_video.name)

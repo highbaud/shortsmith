@@ -67,31 +67,32 @@ def apply_thumbnail(deliverable: Path, hook_t: float, freeze: bool,
     src = deliverable
     freeze_clip = r / "_freeze.mp4"
     concat_out = r / "_thumb_concat.mp4"
-    if freeze:
-        # Silent freeze of the hook frame, matched to the render's specs so the
-        # concat filter (which requires identical w/h/fps/sr) joins cleanly.
-        _run([resolve_executable("ffmpeg"), "-y", "-loop", "1", "-i", str(thumb),
-              "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-              "-t", f"{FREEZE_SECONDS}", "-r", str(FPS), "-s", f"{W}x{H}",
-              "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
-              "-shortest", str(freeze_clip)])
-        _run([resolve_executable("ffmpeg"), "-y", "-i", str(freeze_clip), "-i", str(deliverable),
-              "-filter_complex",
-              "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]",
-              "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac",
-              "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(concat_out)])
-        freeze_clip.unlink(missing_ok=True)
-        src = concat_out
-
-    # Embed the hook frame as the MP4 poster (attached_pic).
     poster_out = r / "_thumb_poster.mp4"
-    _run([resolve_executable("ffmpeg"), "-y", "-i", str(src), "-i", str(thumb),
-          "-map", "0", "-map", "1", "-c", "copy", "-c:v:1", "mjpeg",
-          "-disposition:v:1", "attached_pic", "-movflags", "+faststart",
-          str(poster_out)])
-    if src != deliverable:
-        src.unlink(missing_ok=True)
-    poster_out.replace(deliverable)
+    try:
+        if freeze:
+            # Silent freeze of the hook frame, matched to the render's specs so the
+            # concat filter (which requires identical w/h/fps/sr) joins cleanly.
+            _run([resolve_executable("ffmpeg"), "-y", "-loop", "1", "-i", str(thumb),
+                  "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                  "-t", f"{FREEZE_SECONDS}", "-r", str(FPS), "-s", f"{W}x{H}",
+                  "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac",
+                  "-shortest", str(freeze_clip)])
+            _run([resolve_executable("ffmpeg"), "-y", "-i", str(freeze_clip), "-i", str(deliverable),
+                  "-filter_complex",
+                  "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]",
+                  "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac",
+                  "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(concat_out)])
+            src = concat_out
+
+        # Embed the hook frame as the MP4 poster (attached_pic).
+        _run([resolve_executable("ffmpeg"), "-y", "-i", str(src), "-i", str(thumb),
+              "-map", "0", "-map", "1", "-c", "copy", "-c:v:1", "mjpeg",
+              "-disposition:v:1", "attached_pic", "-movflags", "+faststart",
+              str(poster_out)])
+        poster_out.replace(deliverable)
+    finally:
+        for tmp in (freeze_clip, concat_out, poster_out):
+            tmp.unlink(missing_ok=True)
     return thumb
 
 

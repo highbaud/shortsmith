@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from shortsmith import align
+from shortsmith._process import SOURCE_TIMEOUT_S
 from shortsmith.config import Config
 
 
@@ -27,12 +28,6 @@ def alignment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     model_calls = []
     outcome = {"event": "fail"}
 
-    class Worker:
-        returncode = 0
-
-        def communicate(self, input=None, timeout=None):
-            return json.dumps({"event": outcome["event"], "in": str(clip)}), ""
-
     class WhisperModel:
         def __init__(self, *args, **kwargs):
             model_calls.append(True)
@@ -44,11 +39,17 @@ def alignment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
                 word="recovered", start=0.0, end=0.4,
             )])], SimpleNamespace()
 
-    def unavailable_audio(command, **kwargs):
+    def fake_run(command, **kwargs):
+        if Path(command[0]).stem.lower() == "uv":
+            assert kwargs["timeout"] == SOURCE_TIMEOUT_S
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout=json.dumps({"event": outcome["event"], "in": str(clip)}),
+                stderr="",
+            )
         raise subprocess.CalledProcessError(1, command, stderr=b"external decode unavailable")
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Worker())
-    monkeypatch.setattr(subprocess, "run", unavailable_audio)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=WhisperModel))
     return {"module": module, "clip": clip, "words": clip.with_suffix(".words.json"),
             "model_calls": model_calls, "outcome": outcome}

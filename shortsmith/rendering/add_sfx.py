@@ -22,13 +22,14 @@ from collections import Counter
 from pathlib import Path
 
 from shortsmith import sfx
+from shortsmith._logging import setup_logging
 from shortsmith._media import probe_duration as _probe_duration
 from shortsmith.config import AUTO_SHORTS_ROOT, REPO_ROOT, SFX_DIR, Config
-from shortsmith.records import ClipSpec, TranscriptWord
+from shortsmith.records import ClipSpec, TranscriptWord, require_words
 
 from . import project_inputs
 
-log = logging.getLogger("add_sfx")
+log = logging.getLogger(__name__)
 
 SHORTSMITH_ROOT = REPO_ROOT
 WORK_ROOT = SHORTSMITH_ROOT / "work"
@@ -63,10 +64,7 @@ def load_optional_manifest_words(path: str | None) -> list[TranscriptWord]:
     """Read a saved word list; an omitted word path means no semantic cues."""
     if path is None:
         return []
-    words = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(words, list) or any(not isinstance(word, dict) for word in words):
-        raise ValueError(f"Invalid word list in {path}: expected word objects")
-    return words
+    return require_words(json.loads(Path(path).read_text(encoding="utf-8")), path)
 
 
 KIT_RENDERS = AUTO_SHORTS_ROOT.parent.parent / "renders"  # <kit>/renders
@@ -121,12 +119,14 @@ def _mix_clip(final: Path, proj: Path, events: list[sfx.SfxEvent], sfx_map: dict
     rdir.mkdir(parents=True, exist_ok=True)
     out = final if (overwrite and final.parent == rdir) else rdir / "final_sfx.mp4"
     tmp = rdir / "_sfx_tmp.mp4"
-    ok = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
-    if ok:
+    try:
+        sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
         tmp.replace(out)
-    else:
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.error("SFX failed for %s: %s", proj.name, exc)
         tmp.unlink(missing_ok=True)
-    return ok, out
+        return False, out
+    return True, out
 
 
 def _add_sfx_to_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None],
@@ -186,9 +186,7 @@ def _add_sfx_to_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, 
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
 
     overwrite = _parse_overwrite()
     if not _environment_ready():

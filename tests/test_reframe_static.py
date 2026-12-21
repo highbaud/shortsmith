@@ -94,6 +94,16 @@ def test_reframe_one_rejects_a_zero_sized_capture(env, tmp_path):
     assert env.created == []
 
 
+def test_reframe_one_releases_capture_when_detector_fails(env, monkeypatch, tmp_path):
+    def failing_detector(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(static, "create_detector", failing_detector)
+    with pytest.raises(RuntimeError, match="boom"):
+        static.reframe_one(tmp_path / "in.mp4", tmp_path / "out.mp4", env.cfg)
+    assert env.cap.released
+
+
 def test_reframe_one_requires_the_yunet_model(tmp_path):
     cfg = Config(yunet_model_path=tmp_path / "missing.onnx")
     with pytest.raises(FileNotFoundError, match="YuNet model not found"):

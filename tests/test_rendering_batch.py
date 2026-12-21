@@ -76,3 +76,16 @@ def test_missing_source_video_is_a_pipeline_failure(layout: dict) -> None:
     (layout["videos"] / "My Talk.mp4").unlink()
 
     assert _run(layout) == (["my-talk"], [], 0)
+
+
+def test_failed_pipeline_is_logged_once_with_its_exit_code_and_output(
+    layout: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(batch.subprocess, "run", _pipeline(2))
+
+    with caplog.at_level(logging.ERROR, logger=LOG.name):
+        _run(layout)
+
+    (failure,) = [record.getMessage() for record in caplog.records]
+    assert "FAIL pipeline My Talk.mp4 (exit=2)" in failure
+    assert "boom" in failure

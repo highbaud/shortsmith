@@ -46,14 +46,14 @@ def test_photo_without_a_sidecar_still_works(people: Path, tmp_path: Path) -> No
 
 
 def test_unreadable_sidecar_is_ignored_with_a_note(
-    people: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    people: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     (people / "manual" / "jedmccaleb.png").write_bytes(b"photo")
     (people / "manual" / "jedmccaleb.json").write_text("{ not json", encoding="utf-8")
     out_dir = tmp_path / "broll"
     out_dir.mkdir()
     assert broll_assets._download_person("Jed McCaleb", out_dir) is not None
-    assert "unreadable provenance sidecar" in capsys.readouterr().out
+    assert "unreadable provenance sidecar" in caplog.text
 
 
 def test_sidecar_is_never_mistaken_for_the_photo(people: Path) -> None:

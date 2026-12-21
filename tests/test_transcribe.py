@@ -133,6 +133,21 @@ def test_reuse_picks_the_longest_matching_tag(fake_whisper, cfg, tmp_path):
     assert words[0]["text"] == "long"
 
 
+@pytest.mark.parametrize("saved", [
+    [{"text": "cached", "start": 0.0}],
+    {"text": "cached", "start": 0.0, "end": 1.0},
+])
+def test_reused_sibling_transcript_must_hold_timed_words(fake_whisper, cfg, tmp_path, saved):
+    (tmp_path / "transcript-xrp.json").write_text(json.dumps(saved), encoding="utf-8")
+    out = tmp_path / "w.json"
+
+    with pytest.raises(ValueError, match=r"Invalid words in .*transcript-xrp\.json"):
+        tr.transcribe(tmp_path / "xrp-talk.mp4", out, cfg)
+
+    assert not out.exists()
+    assert fake_whisper.created == []
+
+
 def test_non_matching_sibling_transcript_is_ignored(fake_whisper, cfg, tmp_path):
     (tmp_path / "transcript-other.json").write_text("[]", encoding="utf-8")
     fake_whisper.segments = [SimpleNamespace(words=[_w("fresh", 0.0, 1.0)])]

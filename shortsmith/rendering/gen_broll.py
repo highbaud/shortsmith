@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 from collections.abc import Sequence
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith.config import REPO_ROOT
 from shortsmith.model_response import parse_json_array as _parse_json_array
 from shortsmith.model_response import text_from_blocks
+from shortsmith.names import word_text
 from shortsmith.records import TranscriptWord
 
 from . import broll_assets, mentions, project_inputs, source_broll
+
+log = logging.getLogger(__name__)
 
 PROMPT_PATH = REPO_ROOT / "prompts" / "gen_broll.md"
 
@@ -88,7 +93,7 @@ def _transcript_with_markers(words: Sequence[TranscriptWord]) -> str:
     last = -10.0
     buf: list[str] = []
     for w in words:
-        txt = w.get("text") or w.get("word") or ""
+        txt = word_text(w)
         st = float(w["start"])
         if st - last >= 8.0:
             if buf:
@@ -116,7 +121,7 @@ def _gen_claude(words: Sequence[TranscriptWord], gaps: list[tuple[float, float]]
         f"TRANSCRIPT:\n{_transcript_with_markers(words)}"
     )
     client = anthropic.Anthropic(api_key=key)
-    print(f"  calling Claude ({model}) for b-roll slides...")
+    log.info("calling Claude (%s) for b-roll slides...", model)
     resp = client.messages.create(
         model=model,
         max_tokens=4096,
@@ -133,7 +138,7 @@ def _gen_heuristic(words: Sequence[TranscriptWord], gaps: list[tuple[float, floa
     # logo and person cutaways.
     slides: list[dict] = []
     used_gaps: set[tuple[float, float]] = set()
-    text_join = " ".join((w.get("text") or w.get("word") or "") for w in words)
+    text_join = " ".join(word_text(w) for w in words)
 
     def add(slide: dict, t: float, dur: float = 3.5) -> None:
         if len(slides) >= cap:
@@ -184,11 +189,11 @@ def _normalize(slides: Sequence[object], gaps: list[tuple[float, float]]) -> lis
             continue
         missing = broll_assets.missing_identity(s, t)
         if missing:
-            print(f"  ! dropping {t} {start}-{end}: no {missing}")
+            log.warning("! dropping %s %s-%s: no %s", t, start, end, missing)
             continue
         fit = _fit_into_gap(start, end, gaps)
         if not fit:
-            print(f"  ! dropping {t} {start}-{end}: not inside any free gap")
+            log.warning("! dropping %s %s-%s: not inside any free gap", t, start, end)
             continue
         s = dict(s)
         s["start"], s["end"] = fit
@@ -226,7 +231,7 @@ def drop_on_camera_people(slides: list[dict], speakers: list[str]) -> list[dict]
     for s in slides:
         name = broll_assets.slide_identity(s, "person") if s.get("type") == "person" else ""
         if name and any(_same_person(name, sp) for sp in speakers):
-            print(f"  ! {name} is on camera; dropping the person slide")
+            log.warning("! %s is on camera; dropping the person slide", name)
             continue
         kept.append(s)
     return kept
@@ -240,10 +245,10 @@ def _draft_slides(
         try:
             return _gen_claude(words, gaps)
         except Exception as e:  # noqa: BLE001 - fall back to heuristic
-            print(f"  Claude failed ({e}); falling back to heuristic")
+            log.warning("Claude failed (%s); falling back to heuristic", e)
             return _gen_heuristic(words, gaps, cap)
     if not heuristic:
-        print("  ANTHROPIC_API_KEY not set; using heuristic engine")
+        log.info("ANTHROPIC_API_KEY not set; using heuristic engine")
     return _gen_heuristic(words, gaps, cap)
 
 
@@ -257,6 +262,13 @@ def generate(
     fresh_photo: bool = False,
     sources: str | None = None,
 ) -> Path | None:
+    """Draft the auto b-roll slides for one short.
+
+    Returns the path of the written broll.auto.json. Returns None when the short
+    has no free gap, and also after a dry run, which prints the slides as JSON
+    and writes nothing. Raises FileNotFoundError when the short has no transcript;
+    only main() turns that into SystemExit.
+    """
     short_dir = short_dir.resolve()
     enabled = source_broll.enabled_sources(short_dir, sources)
     words = _load_words(short_dir)
@@ -264,9 +276,9 @@ def generate(
     overlays = project_inputs.overlay_windows(short_dir, duration)
     gaps = _free_gaps(overlays, duration)
 
-    print(f"{short_dir.name}: {duration:.1f}s, {len(overlays)} overlays, {len(gaps)} free gaps")
+    log.info("%s: %.1fs, %d overlays, %d free gaps", short_dir.name, duration, len(overlays), len(gaps))
     if not gaps:
-        print("  no free gaps; nothing to do")
+        log.info("no free gaps; nothing to do")
         return None
 
     raw = _draft_slides(words, gaps, cap, heuristic)
@@ -290,10 +302,10 @@ def generate(
         slides += source_slides
         slides.sort(key=lambda s: s["start"])
 
-    print(f"  -> {len(slides)} slide(s):")
+    log.info("-> %d slide(s):", len(slides))
     for s in slides:
         extra = s.get("value") or s.get("title") or s.get("name") or ""
-        print(f"     {s['start']:.1f}-{s['end']:.1f}  {s['type']:6} {extra}")
+        log.info("   %.1f-%.1f  %-6s %s", s["start"], s["end"], s["type"], extra)
 
     if dry_run:
         print(json.dumps(slides, ensure_ascii=False, indent=2))
@@ -301,11 +313,12 @@ def generate(
 
     out = short_dir / "broll.auto.json"
     atomic_write(out, json.dumps(slides, ensure_ascii=False, indent=2))
-    print(f"  wrote {out}")
+    log.info("wrote %s", out)
     return out
 
 
 def main() -> None:
+    setup_logging()
     ap = argparse.ArgumentParser(description="Generate auto b-roll slides for a short.")
     source_broll.add_source_argument(ap)
     ap.add_argument("short_dir", type=Path, nargs="?", help="Path to a short-NN-<slug> folder")

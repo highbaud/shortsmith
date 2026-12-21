@@ -27,8 +27,9 @@ from pathlib import Path
 from ._files import atomic_write
 from ._media import probe_duration
 from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
-from .captions import slice_words_for_segments
+from .captions import segment_word_ids, slice_words_for_segments
 from .config import Config
+from .names import word_text
 from .records import CleaningPlan, ClipManifest, Segment, StoryReview, TranscriptWord
 from .story_review import approval
 
@@ -156,18 +157,11 @@ def plan_cleaning(
         segment_durations=segment_durations,
     )
     cuts = _compute_cuts(local_words, cfg)
-    references: list[tuple[int, int, TranscriptWord]] = []
-    for segment_id, (start, end) in enumerate(segments):
-        if segment_durations is not None:
-            end = min(end, start + segment_durations[segment_id])
-        references.extend(
-            (segment_id, word_id, word)
-            for word_id, word in enumerate(source_words)
-            if float(word["start"]) >= start and float(word["end"]) <= end
-        )
+    ids = segment_word_ids(source_words, segments, segment_durations)
     retained: list[Segment] = []
     previous = None
-    for local, (segment_id, word_id, word) in zip(local_words, references, strict=True):
+    for local, (segment_id, word_id) in zip(local_words, ids, strict=True):
+        word = source_words[word_id]
         if any(local["start"] < end and local["end"] > start for start, end in cuts):
             previous = None
             continue
@@ -208,7 +202,7 @@ def _compute_cuts(words: list[TranscriptWord], cfg: Config) -> list[tuple[float,
 
 def _match_key(w: TranscriptWord) -> str:
     """Lowercased word with trailing punctuation and cut-off hyphens removed, for matching."""
-    return (w.get("text") or w.get("word") or "").strip().lower().rstrip(",.?!:;-")
+    return word_text(w).strip().lower().rstrip(",.?!:;-")
 
 
 def _stutter_cuts(words: list[TranscriptWord], cfg: Config) -> list[tuple[float, float]]:
@@ -423,7 +417,7 @@ def _adjust_word_timings_after_cuts(
             continue
         shift = cut_before(ws)
         out.append({
-            "text": (w.get("text") or w.get("word") or "").strip(),
+            "text": word_text(w).strip(),
             "start": round(ws - shift, 3),
             "end": round(we - shift, 3),
         })

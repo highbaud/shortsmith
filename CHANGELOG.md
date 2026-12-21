@@ -14,6 +14,40 @@ All notable changes to this project will be documented in this file.
   processes (npx, uv, the Grok CLI) the whole process tree is stopped. Two calls stay
   unbounded on purpose: the whole-pipeline launch in `rendering/batch.py` and the hidden
   Grok launcher.
+- Logging setup has one owner. The twelve entry points call
+  `shortsmith._logging.setup_logging()` in place of their own `logging.basicConfig`
+  copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
+  lines now carry the module name (`[shortsmith.rendering.finalize]`,
+  `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
+- Tool failures have one contract. A function that runs one tool returns nothing on
+  success and raises on failure: `sfx.apply_sfx` and `batch._run_pipeline` now raise
+  `shortsmith._process.CommandFailed` where they returned `False`. The code that owns
+  one unit of batch work (`add_sfx._mix_clip`, the finalize SFX step, `batch.run_batch`,
+  `hyperframes.render_project`) catches, logs once, and reports a status, as before.
+  A failed SFX mix is now one log line from the caller, with the ffmpeg stderr tail,
+  in place of a line from `shortsmith.sfx`.
+- Progress and warning lines in `shortsmith/rendering` go to module loggers in place of
+  `print`: `broll_assets.py`, `gen_broll.py`, `apply_remotion.py`, `source_broll.py`,
+  and the `render_remotion` package. They now appear on stderr with the standard log
+  prefix, and `gen_broll`, `apply_remotion`, and `render_remotion` call
+  `setup_logging()` in `main()`. Stdout keeps only command output: the two audit
+  reports and the `gen_broll --dry-run` slide JSON, which a caller can now parse as is.
+- B-roll asset downloads (logos, person photos, Wikidata lookups) go through the
+  public-source guard: `broll_assets._http_get` calls `source_capture.fetch_public`.
+  A URL, a DNS answer, or a redirect that leads to a private, loopback, or internal
+  host is refused. The cache, the offline flag, the throttle, the 429/503 backoff,
+  and the User-Agent stay the same. Four things differ: one 20-second deadline covers
+  the whole fetch (before: 20 seconds for each socket operation), system proxy
+  settings are not used, any 2xx status counts (before: 200 only), and an empty body
+  is a failed fetch that is not cached.
+- The public-source guard tries every checked address of a host, in DNS order, until
+  one connects. Before, it used only the first.
+- Transcript words are read through `names.word_text` at the 13 places that had their
+  own `text`/`word` fallback. Two validators keep the raw keys on purpose, because they
+  reject text that is not a string.
+- Saved word files are checked before use. `add_sfx.load_optional_manifest_words` and
+  a reused `transcript-<tag>.json` now go through `records.require_words`, so a word
+  without numeric `start` and `end` stops with a clear error at load time.
 - `reframe`, `story_review`, and `rendering/render_remotion` are now packages. Callers
   import `story_review.approval`, `.prompt`, or `.validation`. Finalize export selection
   moved to `rendering/finalize_exports.py`. The render stamp hashes
@@ -35,6 +69,20 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The align and enhance batch workers and the page capture now stop their whole process
+  tree on a timeout. Before, only `uv` or `node` was stopped, so the Python worker or
+  Chrome could keep running, and the worker could keep the GPU.
+- Two sound-effect cues for the same slot within 80 ms now collapse to one even when a
+  cue for another slot falls between them.
+- `add_sfx` continues when one clip's mix fails: the clip is counted as failed and its
+  temp file is removed. Before, the error stopped the batch.
+- Reframe and caption-band code release the video capture when a step fails.
+- `scripts/make_thumbnails.py` removes its temp files when ffmpeg fails. The deliverable
+  is left as it was.
+- A word that ends exactly at a segment end is kept. Float rounding could rebuild the
+  segment end one step too low, which dropped the word from captions and made
+  `plan_cleaning` fail with `zip() argument 2 is longer than argument 1`. The rule now
+  has one owner, `captions.segment_word_ids`.
 - Filler cuts no longer depend on the hash seed when two filler phrases share a start.
   The longest phrase wins.
 - `scripts/make_metadata.py` skips only a clip with a bad rank. Before, every clip listed

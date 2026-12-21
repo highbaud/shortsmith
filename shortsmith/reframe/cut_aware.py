@@ -147,25 +147,29 @@ def reframe_one_cut_aware(src_video: Path, out_video: Path, cfg: Config) -> None
     import cv2  # lazy import
 
     cap = open_capture(src_video)
-    src_w, src_h = capture_size(cap, src_video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    try:
+        src_w, src_h = capture_size(cap, src_video)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
 
-    duration = probe_duration(src_video)
-    min_shot = float(cfg.reframe_min_shot_seconds)
-    cuts = _detect_cuts(src_video, cfg)
-    shots = _shot_boundaries(cuts, duration, min_shot)
+        duration = probe_duration(src_video)
+        min_shot = float(cfg.reframe_min_shot_seconds)
+        cuts = _detect_cuts(src_video, cfg)
+        shots = _shot_boundaries(cuts, duration, min_shot)
+
+        if len(shots) <= 1:
+            crops = None
+        else:
+            detector = create_detector(cfg, src_w, src_h)
+            crops = _per_shot_crops(cap, detector, shots, fps, src_w, src_h, cfg)
+    finally:
+        cap.release()
 
     # No real cuts -> nothing multicam to handle; use the cheaper static path so
     # the output matches the single-speaker pipeline exactly.
-    if len(shots) <= 1:
-        cap.release()
+    if crops is None:
         log.info("Cut-aware %s: no camera cuts found; using static crop", src_video.name)
         reframe_one(src_video, out_video, cfg)
         return
-
-    detector = create_detector(cfg, src_w, src_h)
-    crops = _per_shot_crops(cap, detector, shots, fps, src_w, src_h, cfg)
-    cap.release()
 
     log.info(
         "Cut-aware %s: %d cuts -> %d shots, per-shot crops computed",

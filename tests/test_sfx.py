@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from shortsmith import sfx
 from shortsmith.config import Config
 from shortsmith.sfx import load_sfx_map, plan_events
 
@@ -252,7 +253,7 @@ _PINNED_PLANS = {
         (9.0, "cash-register", 0.85), (12.0, "cash-register", 0.85), (20.0, "swipe-in", 0.55)],
     ("every", True): [
         (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "cash-register", 0.85),
-        (1.0, "swipe-out", 0.45), (1.04, "cash-register", 0.85), (3.0, "wrong-answer", 0.7),
+        (1.0, "swipe-out", 0.45), (3.0, "wrong-answer", 0.7),
         (5.0, "ding", 0.7), (7.0, "swipe-out", 0.45), (8.0, "swipe-in", 0.55),
         (9.0, "cash-register", 0.85), (9.5, "swipe-out", 0.45), (12.0, "cash-register", 0.85),
         (20.0, "swipe-in", 0.55), (20.0, "swipe-out", 0.45)],
@@ -303,3 +304,106 @@ def test_pack_keeps_valid_slots_and_skips_missing_files(tmp_path: Path) -> None:
 
 def test_missing_sfx_dir_gives_empty_map(tmp_path: Path) -> None:
     assert load_sfx_map(tmp_path / "nope") == {}
+
+
+def test_dedupe_drops_same_slot_within_80ms_even_with_other_slot_between() -> None:
+    clip = {
+        "callouts": [
+            {"local_start": 1.00, "duration": 2.0, "text": "FIRST"},
+            {"local_start": 1.04, "duration": 2.0, "text": "SECOND"},
+        ]
+    }
+    words = _words([("money", 1.02, 1.20)])
+    events = plan_events(clip, words, FULL_MAP, Config(), 10.0)
+    assert [(e.t, e.slot) for e in events] == [(1.0, "swipe-in"), (1.02, "cash-register")]
+
+
+def test_add_sfx_mix_clip_catches_subprocess_error_and_removes_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from shortsmith.rendering import add_sfx
+
+    proj = tmp_path / "short-01-clip"
+    final = proj / "renders" / "final.mp4"
+    final.parent.mkdir(parents=True)
+    final.write_bytes(b"video")
+
+    def boom(src, events, sfx_map, tmp, cfg):
+        tmp.write_bytes(b"partial")
+        raise subprocess.CalledProcessError(1, ["ffmpeg"])
+
+    monkeypatch.setattr(add_sfx.sfx, "apply_sfx", boom)
+    ok, _out = add_sfx._mix_clip(final, proj, [], FULL_MAP, Config(), overwrite=False)
+    assert ok is False
+    assert not (proj / "renders" / "_sfx_tmp.mp4").exists()
+
+
+def test_apply_sfx_raises_command_failed_with_the_stderr_tail_when_the_mix_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from shortsmith._process import CommandFailed
+
+    def failing_ffmpeg(command, **_options):
+        return subprocess.CompletedProcess(command, 1, "", "x" * 600 + "codec boom")
+
+    monkeypatch.setattr(subprocess, "run", failing_ffmpeg)
+    monkeypatch.setattr(sfx, "resolve_executable", lambda name: name)
+    event = sfx.SfxEvent(t=1.0, slot="whoosh", gain=1.0)
+
+    with pytest.raises(CommandFailed) as failure:
+        sfx.apply_sfx(tmp_path / "f.mp4", [event], {"whoosh": [tmp_path / "w.wav"]},
+                      tmp_path / "o.mp4", Config())
+
+    message = str(failure.value)
+    assert message.startswith("SFX mix failed for f.mp4: ")
+    assert message.endswith("codec boom")
+    assert len(message) < 450
+
+
+def test_add_sfx_mix_clip_logs_a_failed_mix_once_and_removes_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    from shortsmith._process import CommandFailed
+    from shortsmith.rendering import add_sfx
+
+    proj = tmp_path / "short-01-clip"
+    final = proj / "renders" / "final.mp4"
+    final.parent.mkdir(parents=True)
+    final.write_bytes(b"video")
+
+    def failed_mix(src, events, sfx_map, tmp, cfg):
+        tmp.write_bytes(b"partial")
+        raise CommandFailed("SFX mix failed for final.mp4: codec boom")
+
+    monkeypatch.setattr(add_sfx.sfx, "apply_sfx", failed_mix)
+    ok, _out = add_sfx._mix_clip(final, proj, [], FULL_MAP, Config(), overwrite=False)
+
+    assert ok is False
+    assert not (proj / "renders" / "_sfx_tmp.mp4").exists()
+    (line,) = [record.getMessage() for record in caplog.records]
+    assert "short-01-clip" in line
+    assert "codec boom" in line
+
+
+def test_add_sfx_mix_clip_moves_a_finished_mix_into_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from shortsmith.rendering import add_sfx
+
+    proj = tmp_path / "short-01-clip"
+    final = proj / "renders" / "final.mp4"
+    final.parent.mkdir(parents=True)
+    final.write_bytes(b"video")
+    monkeypatch.setattr(
+        add_sfx.sfx, "apply_sfx", lambda src, events, sfx_map, tmp, cfg: tmp.write_bytes(b"mixed")
+    )
+
+    ok, out = add_sfx._mix_clip(final, proj, [], FULL_MAP, Config(), overwrite=False)
+
+    assert ok is True
+    assert out.read_bytes() == b"mixed"
+    assert not (proj / "renders" / "_sfx_tmp.mp4").exists()

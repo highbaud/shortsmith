@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import SFX_DIR
 
@@ -164,9 +165,7 @@ def normalize_one(src: Path, dst: Path) -> bool:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
 
     pack_dir = SFX_DIR / "pack"
     pack_dir.mkdir(parents=True, exist_ok=True)

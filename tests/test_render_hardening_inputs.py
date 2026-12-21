@@ -45,12 +45,12 @@ def test_an_unreadable_manual_broll_raises_a_catchable_error(short: Path, payloa
     "logo",                                        # not a slide object
 ])
 def test_a_bad_manual_slide_is_reported_and_dropped_not_raised(
-    short: Path, slide: object, capsys: pytest.CaptureFixture[str]
+    short: Path, slide: object, caplog: pytest.LogCaptureFixture
 ) -> None:
     write_broll(short, json.dumps([slide]))
     merged = _broll_spec.merge_broll(short, None)          # used to raise in the sort
     assert _broll_spec.validate_broll(merged, [], 30.0) == []
-    assert "bad start/end" in capsys.readouterr().out
+    assert "bad start/end" in caplog.text
 
 
 def test_good_manual_slides_still_come_back_in_time_order(short: Path) -> None:

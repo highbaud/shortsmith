@@ -18,12 +18,17 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import normalize
-from ._process import CLIP_TIMEOUT_S, json_events, resolve_executable, run_command
+from ._process import (
+    CLIP_TIMEOUT_S,
+    TIMED_OUT_RETURNCODE,
+    json_events,
+    resolve_executable,
+    run_command,
+)
 from .config import AUDIO_ENHANCE_PROJECT, Config
 from .records import ClipManifest
 
@@ -196,32 +201,30 @@ def _run_clearvoice_batch(jobs: list[tuple[Path, Path]], log_prefix: str = "cv")
     manifest = [{"in": str(src), "out": str(dst)} for src, dst in jobs]
     payload = json.dumps(manifest)
 
-    proc = subprocess.Popen(
+    result = run_command(
         [
             resolve_executable("uv"), "run",
             "--project", str(AUDIO_ENHANCE_PROJECT),
             "python", str(enhance_batch_py),
         ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        timeout=CLIP_TIMEOUT_S,
+        tree=True,
+        input=payload,
+        capture_output=True,
         text=True,
         encoding="utf-8",
     )
-    try:
-        stdout, stderr = proc.communicate(input=payload, timeout=CLIP_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
-        raise
+    if result.returncode == TIMED_OUT_RETURNCODE:
+        raise RuntimeError(f"clearvoice subprocess timed out after {CLIP_TIMEOUT_S} s")
 
     ok_indices: set[int] = set()
     by_path = {str(src): i for i, (src, _) in enumerate(jobs)}
-    for evt in json_events(stdout):
+    for evt in json_events(result.stdout or ""):
         _handle_clearvoice_event(evt, by_path, ok_indices, log_prefix)
 
-    if proc.returncode != 0:
-        log.warning("clearvoice subprocess exit=%d stderr=%s", proc.returncode, stderr[-400:])
+    if result.returncode != 0:
+        stderr = result.stderr or ""
+        log.warning("clearvoice subprocess exit=%d stderr=%s", result.returncode, stderr[-400:])
         if not ok_indices:
             raise RuntimeError(f"clearvoice subprocess failed: {stderr[-200:]}")
 

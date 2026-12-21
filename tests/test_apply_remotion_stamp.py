@@ -3,6 +3,7 @@ render stamp. Remotion, ffmpeg and the network are all stubbed."""
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -62,13 +63,14 @@ def test_a_current_render_is_skipped(short: dict) -> None:
     assert short["stats"].current == 1
 
 
-def test_changed_words_trigger_a_re_render(short: dict, capsys: pytest.CaptureFixture[str]) -> None:
+def test_changed_words_trigger_a_re_render(short: dict, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
     ar.apply_remotion(short["proj"], stats=short["stats"])
     (short["proj"] / "assets" / "words.json").write_text(
         json.dumps([{"text": "Trump", "start": 0.0, "end": 0.4}]), encoding="utf-8")
     ar.apply_remotion(short["proj"], stats=short["stats"])
     assert len(short["rendered"]) == 2
-    assert "changed since the last render: words" in capsys.readouterr().out
+    assert "changed since the last render: words" in caplog.text
 
 
 def test_legacy_render_without_a_stamp_keeps_the_old_rule(short: dict) -> None:
@@ -85,7 +87,7 @@ def test_legacy_render_without_a_stamp_keeps_the_old_rule(short: dict) -> None:
 
 
 def test_broll_failure_is_counted_and_the_render_still_happens(
-    short: dict, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    short: dict, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     def boom(*a, **k):
         raise RuntimeError("wikidata down")
@@ -94,7 +96,8 @@ def test_broll_failure_is_counted_and_the_render_still_happens(
     ar.apply_remotion(short["proj"], stats=short["stats"])
     assert short["stats"].broll_failures == 1
     assert len(short["rendered"]) == 1
-    assert "!! b-roll generation FAILED" in capsys.readouterr().out
+    failed = [r for r in caplog.records if "!! b-roll generation FAILED" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.ERROR]
 
 
 def test_caption_opt_out_is_part_of_the_stamp(short: dict) -> None:

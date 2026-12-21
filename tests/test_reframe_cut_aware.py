@@ -73,3 +73,16 @@ def test_two_shots_run_one_filter_complex_and_skip_the_static_reframe(env, tmp_p
     assert "trim=start=4.000:end=10.000" in graph
     assert graph.endswith("[v0][v1]concat=n=2:v=1:a=0[outv]")
     assert env.cap.released
+
+
+def test_capture_is_released_when_cut_detection_fails(env, monkeypatch, tmp_path):
+    def failing_detection(src, cfg):
+        raise RuntimeError("scene detection broke")
+
+    monkeypatch.setattr(cut_aware, "_detect_cuts", failing_detection)
+
+    with pytest.raises(RuntimeError, match="scene detection broke"):
+        cut_aware.reframe_one_cut_aware(tmp_path / "in.mp4", tmp_path / "out.mp4", env.cfg)
+
+    assert env.cap.released
+    assert env.static == []

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from slugify import slugify
 
-from shortsmith._process import resolve_executable
+from shortsmith._process import CommandFailed, resolve_executable
 from shortsmith.config import VIDEO_EXTENSIONS
 
 from .hyperframes import render_project
@@ -39,13 +39,13 @@ def run_batch(
         try:
             video = _prepare_source(wd, video_dir, index, len(work_dirs), logger,
                                     pending_marker, before_pipeline)
-            ok = _run_pipeline(video, from_step, project_root, index, len(work_dirs), logger)
+            _run_pipeline(video, from_step, project_root, index, len(work_dirs), logger)
+        except CommandFailed:
+            pipeline_fail.append(video.name)  # _run_pipeline logged the exit code and output
+            continue
         except (OSError, subprocess.SubprocessError) as exc:
             logger.error("FAIL pipeline %s: %s", wd.name, exc)
             pipeline_fail.append(wd.name)
-            continue
-        if not ok:
-            pipeline_fail.append(video.name)
             continue
 
         output_dir = output_root / wd.name
@@ -100,8 +100,8 @@ def _prepare_source(
 def _run_pipeline(
     video: Path, from_step: int, project_root: Path, index: int, total: int,
     logger: logging.Logger,
-) -> bool:
-    """Run the pipeline for one video. Returns True when it exited with code 0."""
+) -> None:
+    """Run the pipeline for one video. Raises CommandFailed when it exits with another code than 0."""
     command = [resolve_executable("uv"), "run", "shortsmith", "run", str(video),
                "--from-step", str(from_step)]
     logger.info("$ %s", shlex.join(command))
@@ -114,6 +114,5 @@ def _run_pipeline(
     if result.returncode:
         logger.error("FAIL pipeline %s (exit=%d)\n%s", video.name, result.returncode,
                      result.stderr or result.stdout or "")
-        return False
+        raise CommandFailed(f"pipeline for {video.name} exited with code {result.returncode}")
     logger.info("[%d/%d] pipeline %.0fs", index, total, time.time() - started)
-    return True

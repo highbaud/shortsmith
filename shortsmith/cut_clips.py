@@ -17,6 +17,7 @@ from ._media import probe_duration
 from ._process import CLIP_TIMEOUT_S, SOURCE_TIMEOUT_S, resolve_executable, run_command
 from .clean_clips import plan_cleaning
 from .config import Config
+from .names import word_text
 from .records import ClipManifest, ClipSpec, Segment, TranscriptWord
 from .story_review import approval
 from .word_pauses import PAUSE_MIN_S
@@ -202,7 +203,7 @@ def _gap_tier(
 ) -> int | None:
     """Rank one word gap (0 best), or None when it is outside every window."""
     w0, w1, w2 = windows
-    prev_text = (prev.get("text") or prev.get("word") or "").strip()
+    prev_text = word_text(prev).strip()
     ends_with_punct = any(prev_text.endswith(p) for p in PUNCTUATION_END)
 
     if ends_with_punct and gap >= cfg.boundary_min_silence and dist <= w0:

@@ -30,8 +30,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
+from ._process import CLIP_TIMEOUT_S, CommandFailed, resolve_executable, run_command
 from .config import SFX_DIR, Config
+from .names import word_text
 from .records import ClipCallout, ClipSpec, TranscriptWord
 
 log = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ def load_sfx_map(sfx_dir: Path = SFX_DIR) -> dict[str, list[Path]]:
 
 
 def _norm_word(w: TranscriptWord) -> str:
-    return (w.get("text") or w.get("word") or "").strip().lower().rstrip(".,!?:;\"')")
+    return word_text(w).strip().lower().rstrip(".,!?:;\"')")
 
 
 def is_bigstat_callout(callout: ClipCallout) -> bool:
@@ -200,9 +201,12 @@ def _dedupe_events(events: list[SfxEvent]) -> list[SfxEvent]:
     """Sort by time and drop a same-slot event within 80ms of the previous one."""
     events.sort(key=lambda e: (e.t, e.slot))
     deduped: list[SfxEvent] = []
+    last_by_slot: dict[str, float] = {}
     for e in events:
-        if deduped and deduped[-1].slot == e.slot and abs(deduped[-1].t - e.t) < 0.08:
+        prev = last_by_slot.get(e.slot)
+        if prev is not None and e.t - prev < 0.08:
             continue
+        last_by_slot[e.slot] = e.t
         deduped.append(e)
     return deduped
 
@@ -227,20 +231,14 @@ def plan_events(clip: ClipSpec, words: Sequence[TranscriptWord], sfx_map: dict[s
 
 
 def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[Path]],
-              out_mp4: Path, cfg: Config) -> bool:
-    """Mix the planned events over final_mp4's audio -> out_mp4. Returns True
-    on success. If there are no events, copies the input through unchanged.
+              out_mp4: Path, cfg: Config) -> None:
+    """Mix the planned events over final_mp4's audio -> out_mp4. If there are no
+    events, copies the input through unchanged. Raises on failure: CommandFailed
+    for a failed mix, CalledProcessError for a failed copy. The caller logs it.
 
     When a slot has multiple variant files, successive uses of that slot rotate
     through the variants so repeated swipes don't sound identical.
     """
-    if not events:
-        # Nothing to add — still produce out_mp4 so callers have a uniform path.
-        run_command([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
-                     "-movflags", "+faststart", str(out_mp4)],
-                    timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
-        return True
-
     gain = float(cfg.sfx_gain)
     limit = float(cfg.sfx_limit)
 
@@ -265,11 +263,11 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
 
     n = in_idx + 1  # base + number of SFX actually added
     if n == 1:
-        # No usable SFX inputs — copy through.
+        # No usable SFX inputs: copy through so callers have a uniform path.
         run_command([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
                      "-movflags", "+faststart", str(out_mp4)],
                     timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
-        return True
+        return
     mix = (
         "".join(mix_labels)
         + f"amix=inputs={n}:normalize=0:dropout_transition=0,"
@@ -287,6 +285,4 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
     proc = run_command(cmd, timeout=CLIP_TIMEOUT_S, capture_output=True, text=True,
                        encoding="utf-8")
     if proc.returncode != 0:
-        log.error("SFX mix failed for %s: %s", final_mp4.name, (proc.stderr or "")[-400:])
-        return False
-    return True
+        raise CommandFailed(f"SFX mix failed for {final_mp4.name}: {(proc.stderr or '')[-400:]}")

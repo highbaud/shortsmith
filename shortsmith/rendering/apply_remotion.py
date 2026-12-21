@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from shortsmith._logging import setup_logging
+
 from . import gen_broll, project_inputs, render_remotion, render_stamp, source_broll
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -27,7 +32,7 @@ def _captions_enabled(project_dir: Path, captions: bool) -> bool:
     clip = project_inputs.clip_for(project_dir)
     if clip is not None and clip.get("captions") is False:
         if captions:
-            print(f"  {project_dir.name}: captions off (clip opted out, keeping source captions)")
+            log.info("%s: captions off (clip opted out, keeping source captions)", project_dir.name)
         return False
     return captions
 
@@ -50,19 +55,21 @@ def _skip_if_fresh(
         )
         if not source_override and out_path.stat().st_mtime >= base.stat().st_mtime:
             stats.legacy_skipped += 1
-            print(
-                f"  skip {project_dir.name}: rendered before render stamps existed "
-                "and newer than its base (--force to rebuild)"
+            log.info(
+                "skip %s: rendered before render stamps existed "
+                "and newer than its base (--force to rebuild)",
+                project_dir.name,
             )
             return out_path
         return None
     if render_stamp.is_current(project_dir, current, out_path):
         stats.current += 1
-        print(f"  skip {project_dir.name}: final_remotion.mp4 is current")
+        log.info("skip %s: final_remotion.mp4 is current", project_dir.name)
         return out_path
-    print(
-        f"  {project_dir.name}: changed since the last render: "
-        f"{', '.join(render_stamp.changed_inputs(prior, current))}"
+    log.info(
+        "%s: changed since the last render: %s",
+        project_dir.name,
+        ", ".join(render_stamp.changed_inputs(prior, current)),
     )
     return None
 
@@ -80,16 +87,16 @@ def _generate_broll(
         )
         if enabled and generated is None:
             source_broll.record_no_free_gaps(project_dir)
-    except SystemExit as e:
-        detail = str(e)
     except Exception as e:  # noqa: BLE001 - counted, not fatal
         detail = repr(e)
     else:
         return True
     stats.broll_failures += 1
-    print(
-        f"  !! b-roll generation FAILED for {project_dir.name}: {detail} "
-        "(rendering with the previous broll.auto.json, if any)"
+    log.error(
+        "!! b-roll generation FAILED for %s: %s "
+        "(rendering with the previous broll.auto.json, if any)",
+        project_dir.name,
+        detail,
     )
     return False
 
@@ -122,7 +129,7 @@ def apply_remotion(
 
     hf = project_inputs.hyperframes_renders(project_dir)
     if not hf:
-        print(f"  skip {project_dir.name}: no Hyperframes base render yet")
+        log.info("skip %s: no Hyperframes base render yet", project_dir.name)
         return None
     base = hf[-1]
 
@@ -177,6 +184,7 @@ def apply_remotion(
 
 
 def main() -> None:
+    setup_logging()
     ap = argparse.ArgumentParser(
         description="Apply Remotion captions + auto b-roll to a short (-> final_remotion.mp4)."
     )

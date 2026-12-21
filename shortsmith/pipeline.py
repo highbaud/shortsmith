@@ -29,18 +29,10 @@ from shortsmith import (
     transcribe,
 )
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith.records import ClipManifest, ClipSpec, TranscriptWord, require_clips
 
 log = logging.getLogger("shortsmith")
-
-
-def _setup_logging() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-        handlers=[logging.StreamHandler(sys.stdout)],
-    )
 
 
 @click.group()
@@ -69,7 +61,7 @@ def transcribe_only(video: Path) -> None:
     can be inspected, fed to Claude in chat, and the resulting clips.json
     saved alongside it. Then resume with `shortsmith run <video> --from-step 3`.
     """
-    _setup_logging()
+    setup_logging(sys.stdout)
     cfg = config.Config()
     work_dir = config.make_work_dir(video)
     out = work_dir / "transcript.json"
@@ -117,7 +109,7 @@ def run(video: Path, max_clips: int | None, from_step: int, enhance: bool,
         clip_engine: str | None, story_check: bool | None, cut_aware: bool | None, layout: str | None,
         layout_preset: str | None) -> None:
     """Run the full pipeline on a single source video."""
-    _setup_logging()
+    setup_logging(sys.stdout)
     if story_check is True and from_step > 3:
         raise click.UsageError(
             "Use --from-step 3 --story-check to check saved picks before cutting, "
@@ -334,7 +326,7 @@ def _process_media(
 @click.option("--clip-engine", type=click.Choice(["anthropic", "ollama"]), default=None)
 def story_check_cmd(work_dir: Path, clip_engine: str | None) -> None:
     """Check saved clips.json against transcript.json. Write a report only."""
-    _setup_logging()
+    setup_logging(sys.stdout)
     cfg = config.Config()
     if clip_engine:
         cfg.clip_engine = clip_engine

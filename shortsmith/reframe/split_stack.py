@@ -27,11 +27,13 @@ def _grab_gray_frame(src_video: Path, at_frac: float = 0.5):
     import cv2  # lazy import
 
     cap = open_capture(src_video)
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
-    if total > 0:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * at_frac))
-    ok, frame = cap.read()
-    cap.release()
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        if total > 0:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * at_frac))
+        ok, frame = cap.read()
+    finally:
+        cap.release()
     if not ok:
         raise RuntimeError(f"Could not read a frame from {src_video}")
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -57,20 +59,22 @@ def _sample_faces_in_tiles(
 
     cap = open_capture(src_video)
     out: list[list[Detection]] = [[] for _ in tiles]
-    idx = 0
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        if idx % sample == 0:
-            for i, t in enumerate(tiles):
-                sub = frame[t.y : t.y + t.h, t.x : t.x + t.w]
-                _, faces = detectors[i].detect(sub)
-                det = best_detection(faces, cfg)
-                if det is not None:
-                    out[i].append(det)
-        idx += 1
-    cap.release()
+    try:
+        idx = 0
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if idx % sample == 0:
+                for i, t in enumerate(tiles):
+                    sub = frame[t.y : t.y + t.h, t.x : t.x + t.w]
+                    _, faces = detectors[i].detect(sub)
+                    det = best_detection(faces, cfg)
+                    if det is not None:
+                        out[i].append(det)
+            idx += 1
+    finally:
+        cap.release()
     return out
 
 

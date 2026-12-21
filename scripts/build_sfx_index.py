@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import SFX_DIR
 
@@ -323,9 +324,7 @@ def write_catalog_md(index: dict, dst: Path) -> None:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
 
     if not SFX_DIR.exists():
         log.error("SFX_DIR does not exist: %s", SFX_DIR)
