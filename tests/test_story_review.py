@@ -373,3 +373,51 @@ def test_quoted_evidence_must_relate_to_a_boundary_sentence_of_its_segment() -> 
 def test_no_clips_needs_no_transcript_and_drops_nothing() -> None:
     assert validate_reviews([], [], []) == []
     assert json.loads(build_review_input([], [])) == {"source_sentences": [], "clips": []}
+
+
+def _errors(raw: object) -> list[str]:
+    report = validate_reviews(
+        [raw], [{"segments": [[2, 3.5]]}], transcript("A plan. That works. It needs care.")
+    )[0]
+    return report["validation_errors"]
+
+
+@pytest.mark.parametrize(
+    "bad_issue, message",
+    [
+        ("text", "issue 0: issue must be an object"),
+        (
+            {k: v for k, v in issue().items() if k not in ("type", "context_quote")},
+            "issue 0: issue is missing fields: context_quote, type",
+        ),
+        (issue(type=3), "issue 0: issue has an unknown type"),
+        (issue(type="other"), "issue 0: issue has an unknown type"),
+        (issue(explanation=3), "issue 0: issue requires an explanation"),
+        (issue(explanation="  "), "issue 0: issue requires an explanation"),
+        (issue(segment_id=1), "issue 0: issue has an unknown segment_id"),
+        (issue(segment_id=-1), "issue 0: issue has an unknown segment_id"),
+        (
+            issue(selected_quote="Made up"),
+            "issue 0: selected_quote must match whole retained words within the cited segment",
+        ),
+        (
+            issue(context_sentence_id=99),
+            "issue 0: context_quote must match whole omitted words local to the cited segment "
+            "and sentence",
+        ),
+    ],
+)
+def test_issue_rejection_messages_are_exact(bad_issue: object, message: str) -> None:
+    assert _errors(review(issues=[bad_issue])) == [
+        message,
+        "reject requires a valid source-evidenced issue",
+    ]
+
+
+def test_review_level_messages_are_exact() -> None:
+    assert _errors(review("maybe", [], reason=3)) == [
+        "review has an unknown decision",
+        "review requires a reason",
+    ]
+    assert _errors(review("pass", [issue()])) == ["pass has unresolved issues"]
+    assert _errors({**review("pass", []), "issues": "x"}) == ["review issues must be a list"]

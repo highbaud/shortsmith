@@ -365,24 +365,22 @@ def _check_quote_times(raw: dict, prefix: str, words: tuple[_Word, ...]) -> None
             raise ValueError(f"{field} does not match quoted source words")
 
 
-def _validate_issue(
-    raw: object,
-    segments: tuple[_Segment, ...],
-    source: tuple[_Word, ...],
-    sentences: tuple[_Sentence, ...],
-) -> ReviewIssue:
+_ISSUE_REQUIRED = frozenset({
+    "type",
+    "explanation",
+    "segment_id",
+    "selected_quote",
+    "context_quote",
+    "context_sentence_id",
+})
+
+
+def _issue_header(raw: object, segments: tuple[_Segment, ...]) -> tuple[dict, str, str, int]:
     if not isinstance(raw, dict):
         raise ValueError("issue must be an object")
-    required = {
-        "type",
-        "explanation",
-        "segment_id",
-        "selected_quote",
-        "context_quote",
-        "context_sentence_id",
-    }
-    if required - raw.keys():
-        raise ValueError(f"issue is missing fields: {', '.join(sorted(required - raw.keys()))}")
+    if _ISSUE_REQUIRED - raw.keys():
+        missing = ", ".join(sorted(_ISSUE_REQUIRED - raw.keys()))
+        raise ValueError(f"issue is missing fields: {missing}")
     kind = raw.get("type")
     if not isinstance(kind, str) or kind not in _ISSUE_TYPES:
         raise ValueError("issue has an unknown type")
@@ -392,6 +390,16 @@ def _validate_issue(
     segment_id = _index(raw.get("segment_id"))
     if segment_id is None or segment_id >= len(segments):
         raise ValueError("issue has an unknown segment_id")
+    return raw, kind, explanation, segment_id
+
+
+def _validate_issue(
+    raw: object,
+    segments: tuple[_Segment, ...],
+    source: tuple[_Word, ...],
+    sentences: tuple[_Sentence, ...],
+) -> ReviewIssue:
+    raw, kind, explanation, segment_id = _issue_header(raw, segments)
     segment = segments[segment_id]
     selected = _quote_words(raw.get("selected_quote"), segment.words)
     if not selected:
@@ -510,22 +518,34 @@ def _normalize_review(
     if not isinstance(reason, str) or not reason.strip():
         errors.append("review requires a reason")
         reason = ""
-    issues: list[ReviewIssue] = []
     raw_issues = raw.get("issues")
     if not isinstance(raw_issues, list):
         errors.append("review issues must be a list")
         raw_issues = []
-    for index, issue in enumerate(raw_issues):
-        try:
-            issues.append(_validate_issue(issue, segments, source, sentences))
-        except ValueError as exc:
-            errors.append(f"issue {index}: {exc}")
+    issues = _validate_issues(raw_issues, segments, source, sentences, errors)
     if decision == "pass" and raw_issues:
         errors.append("pass has unresolved issues")
     if decision == "reject" and not issues:
         errors.append("reject requires a valid source-evidenced issue")
     verdict = decision if not errors and isinstance(decision, str) else "needs_review"
     return verdict, reason.strip(), issues, errors
+
+
+def _validate_issues(
+    raw_issues: list,
+    segments: tuple[_Segment, ...],
+    source: tuple[_Word, ...],
+    sentences: tuple[_Sentence, ...],
+    errors: list[str],
+) -> list[ReviewIssue]:
+    """Valid issues; each rejected one appends `issue N: reason` to `errors`."""
+    issues: list[ReviewIssue] = []
+    for index, issue in enumerate(raw_issues):
+        try:
+            issues.append(_validate_issue(issue, segments, source, sentences))
+        except ValueError as exc:
+            errors.append(f"issue {index}: {exc}")
+    return issues
 
 
 def _review_groups(raw: object, count: int) -> tuple[dict[int, list[dict]], list[str]]:

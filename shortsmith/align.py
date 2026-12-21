@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 from . import names, story_review, transcribe
@@ -56,41 +57,51 @@ def align_all(manifests: list[ClipManifest], cfg: Config) -> list[ClipManifest]:
 
     # Fallback per clip for anything whisperx didn't produce.
     for m, clip_path, words_out in jobs:
-        valid_words = words_out.exists() and _valid_alignment(words_out)
-        # Fresh whisperx output from THIS run.
-        if str(clip_path) in done_whisperx and valid_words:
-            m["words_path"] = str(words_out)
-            m.pop("alignment_failed", None)
-            continue
-        # Crash-recovery reuse: an existing alignment is only valid if it's
-        # NEWER than the clip mp4. Step 5 rewrites the clip on every
-        # re-process, so a stale words.json (older than the clip) must be
-        # regenerated — otherwise captions drift against re-cut audio.
-        if (valid_words and not m.get("alignment_failed") and words_out.stat().st_size > 2
-                and clip_path.exists()
-                and words_out.stat().st_mtime >= clip_path.stat().st_mtime):
-            m["words_path"] = str(words_out)
-            m.pop("alignment_failed", None)
-            continue
-        try:
-            transcribe.transcribe(clip_path, words_out, cfg, reuse_existing=False)
-            m["words_path"] = str(words_out)
-            m.pop("alignment_failed", None)
-        except Exception as e:  # noqa: BLE001
-            log.error(
-                "Alignment failed for %s via both whisperx and faster-whisper: %s. "
-                "Captions for this clip may be loosely timed.", clip_path.name, e,
-            )
-            # Last resort: empty word list so downstream steps don't crash.
-            atomic_write(words_out, "[]")
-            m["words_path"] = str(words_out)
-            m["alignment_failed"] = True
+        _align_clip(m, clip_path, words_out, cfg, done_whisperx)
 
     # Respell known mishearings in every alignment, whichever engine produced
     # it, so a caption never shows "Sailor" for Saylor.
     for m in manifests:
         _fix_names(Path(m["words_path"]))
     return manifests
+
+
+def _align_clip(
+    m: ClipManifest, clip_path: Path, words_out: Path, cfg: Config, done_whisperx: set[str],
+) -> None:
+    valid_words = words_out.exists() and _valid_alignment(words_out)
+    # Fresh whisperx output from THIS run.
+    if (str(clip_path) in done_whisperx and valid_words) or (
+        valid_words and _is_reusable(m, clip_path, words_out)
+    ):
+        m["words_path"] = str(words_out)
+        m.pop("alignment_failed", None)
+        return
+    try:
+        transcribe.transcribe(clip_path, words_out, cfg, reuse_existing=False)
+        m["words_path"] = str(words_out)
+        m.pop("alignment_failed", None)
+    except Exception as e:  # noqa: BLE001
+        log.error(
+            "Alignment failed for %s via both whisperx and faster-whisper: %s. "
+            "Captions for this clip may be loosely timed.", clip_path.name, e,
+        )
+        # Last resort: empty word list so downstream steps don't crash.
+        atomic_write(words_out, "[]")
+        m["words_path"] = str(words_out)
+        m["alignment_failed"] = True
+
+
+def _is_reusable(m: ClipManifest, clip_path: Path, words_out: Path) -> bool:
+    """Crash-recovery reuse: an existing alignment is only valid if it's
+    NEWER than the clip mp4. Step 5 rewrites the clip on every re-process, so
+    a stale words.json (older than the clip) must be regenerated, otherwise
+    captions drift against re-cut audio."""
+    return bool(
+        not m.get("alignment_failed") and words_out.stat().st_size > 2
+        and clip_path.exists()
+        and words_out.stat().st_mtime >= clip_path.stat().st_mtime
+    )
 
 
 def _valid_alignment(path: Path) -> bool:
@@ -149,25 +160,34 @@ def _run_whisperx_batch(jobs: list[tuple[Path, Path]], cfg: Config) -> set[str]:
         raise
 
     ok: set[str] = set()
+    for evt in _json_events(stdout):
+        _handle_whisperx_event(evt, ok)
+
+    if proc.returncode != 0 and not ok:
+        raise RuntimeError(f"whisperx subprocess exit={proc.returncode}: {stderr[-300:]}")
+    return ok
+
+
+def _json_events(stdout: str) -> Iterator[dict]:
+    """Yield each stdout line that parses as a JSON object; skip the rest."""
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
             continue
         try:
-            evt = json.loads(line)
+            yield json.loads(line)
         except json.JSONDecodeError:
             continue
-        ev = evt.get("event")
-        if ev == "ok":
-            ok.add(evt.get("in", ""))
-            log.info("whisperx: %s (%d words, %.1fs)",
-                     Path(evt.get("in", "?")).parent.parent.name, evt.get("words", 0),
-                     evt.get("seconds", 0))
-        elif ev == "fail":
-            log.warning("whisperx fail: %s: %s", evt.get("in", "?"), evt.get("error"))
-        elif ev == "model_loaded":
-            log.info("whisperx: model loaded in %.1fs", evt.get("seconds", 0))
 
-    if proc.returncode != 0 and not ok:
-        raise RuntimeError(f"whisperx subprocess exit={proc.returncode}: {stderr[-300:]}")
-    return ok
+
+def _handle_whisperx_event(evt: dict, ok: set[str]) -> None:
+    ev = evt.get("event")
+    if ev == "ok":
+        ok.add(evt.get("in", ""))
+        log.info("whisperx: %s (%d words, %.1fs)",
+                 Path(evt.get("in", "?")).parent.parent.name, evt.get("words", 0),
+                 evt.get("seconds", 0))
+    elif ev == "fail":
+        log.warning("whisperx fail: %s: %s", evt.get("in", "?"), evt.get("error"))
+    elif ev == "model_loaded":
+        log.info("whisperx: model loaded in %.1fs", evt.get("seconds", 0))

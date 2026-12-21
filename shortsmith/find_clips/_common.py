@@ -207,6 +207,42 @@ def _as_rank(value: Any, fallback: int) -> int:
         return fallback
 
 
+def _timing_ok(i: int, start: float, end: float, max_t: float) -> bool:
+    """Whether clip `i` ends after it starts, inside the recording, at a usable length."""
+    if end <= start or end > max_t + 1.0:
+        log.warning("Dropping clip %d: bad start/end (%s, %s, max=%s)",
+                    i, start, end, max_t)
+        return False
+    duration = end - start
+    if duration < 5.0 or duration > 180.0:
+        log.warning("Dropping clip %d: duration %.1fs out of range", i, duration)
+        return False
+    return True
+
+
+def _valid_segments(segments: Any, start: float, end: float) -> list[list[float]]:
+    """Model segments as [start, end] pairs; the clip span when none is usable.
+
+    Raises ValueError or TypeError on a non-numeric bound, which drops the clip.
+    """
+    valid_segs: list[list[float]] = []
+    for s in segments:
+        if isinstance(s, dict):
+            s = [s.get("start"), s.get("end")]
+        if not s or len(s) != 2:
+            continue
+        s_start, s_end = float(s[0]), float(s[1])
+        if s_end > s_start:
+            valid_segs.append([s_start, s_end])
+    return valid_segs or [[start, end]]
+
+
+def _clip_slug(c: dict[str, Any], i: int) -> str:
+    """A file-safe slug from the model's slug or hook text, else `clip-<n>`."""
+    slug_text = c.get("slug") or c.get("hook_text") or f"clip-{i+1}"
+    return slugify(str(slug_text))[:40] or f"clip-{i+1}"
+
+
 def normalize_clips(clips: list[object], words: list[TranscriptWord]) -> list[ClipSpec]:
     """Validate, deduplicate, normalize structure. Drop invalid clips."""
     max_t = float(words[-1]["end"]) if words else 0.0
@@ -219,30 +255,10 @@ def normalize_clips(clips: list[object], words: list[TranscriptWord]) -> list[Cl
         try:
             start = float(c["start"])
             end = float(c["end"])
-            if end <= start or end > max_t + 1.0:
-                log.warning("Dropping clip %d: bad start/end (%s, %s, max=%s)",
-                            i, start, end, max_t)
+            if not _timing_ok(i, start, end, max_t):
                 continue
-            duration = end - start
-            if duration < 5.0 or duration > 180.0:
-                log.warning("Dropping clip %d: duration %.1fs out of range", i, duration)
-                continue
-
-            segments = c.get("segments") or [[start, end]]
-            valid_segs: list[list[float]] = []
-            for s in segments:
-                if isinstance(s, dict):
-                    s = [s.get("start"), s.get("end")]
-                if not s or len(s) != 2:
-                    continue
-                s_start, s_end = float(s[0]), float(s[1])
-                if s_end > s_start:
-                    valid_segs.append([s_start, s_end])
-            if not valid_segs:
-                valid_segs = [[start, end]]
-
-            slug_text = c.get("slug") or c.get("hook_text") or f"clip-{i+1}"
-            slug = slugify(str(slug_text))[:40] or f"clip-{i+1}"
+            valid_segs = _valid_segments(c.get("segments") or [[start, end]], start, end)
+            slug = _clip_slug(c, i)
 
             out.append({
                 "rank": _as_rank(c.get("rank"), i + 1),

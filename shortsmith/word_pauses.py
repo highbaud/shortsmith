@@ -70,17 +70,7 @@ def repair_words(words: list[TranscriptWord], db: np.ndarray, floor: float) -> l
         parts = _sound_parts(q, need)
         if not parts:
             continue
-        keep = parts
-        if len(parts) == 2:
-            first, last = parts
-            louder = 0 if (~q[slice(*first)]).sum() >= (~q[slice(*last)]).sum() else 1
-            if louder == 1 and i > 0 and first[0] == 0 and abs(start - spans[i - 1][1]) <= HOP:
-                spans[i - 1][1] = (i0 + first[1]) * HOP
-                keep = [last]
-            elif (louder == 0 and i + 1 < len(spans) and last[1] == q.size
-                  and abs(spans[i + 1][0] - end) <= HOP):
-                spans[i + 1][0] = (i0 + last[0]) * HOP
-                keep = [first]
+        keep = _hand_off_quieter_part(spans, i, i0, q, parts) if len(parts) == 2 else parts
         new_start, new_end = (i0 + keep[0][0]) * HOP, (i0 + keep[-1][1]) * HOP
         if i + 1 < len(spans):  # starts must stay in order for overlapping input words
             new_start = min(new_start, spans[i + 1][0])
@@ -91,6 +81,30 @@ def repair_words(words: list[TranscriptWord], db: np.ndarray, floor: float) -> l
         same = (start, end) == (float(word["start"]), float(word["end"]))
         out.append(word if same or end <= start else {**word, "start": start, "end": end})
     return out
+
+
+def _hand_off_quieter_part(
+    spans: list[list[float]],
+    i: int,
+    i0: int,
+    q: np.ndarray,
+    parts: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Give the quieter side of a once-split word to the neighbor it touches.
+
+    Updates that neighbor's span in `spans` and returns the parts word `i` keeps.
+    """
+    start, end = spans[i]
+    first, last = parts
+    louder = 0 if (~q[slice(*first)]).sum() >= (~q[slice(*last)]).sum() else 1
+    if louder == 1 and i > 0 and first[0] == 0 and abs(start - spans[i - 1][1]) <= HOP:
+        spans[i - 1][1] = (i0 + first[1]) * HOP
+        return [last]
+    if (louder == 0 and i + 1 < len(spans) and last[1] == q.size
+            and abs(spans[i + 1][0] - end) <= HOP):
+        spans[i + 1][0] = (i0 + last[0]) * HOP
+        return [first]
+    return parts
 
 
 def _sound_parts(quiet: np.ndarray, need: int) -> list[tuple[int, int]]:
