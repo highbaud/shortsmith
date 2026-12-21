@@ -87,8 +87,6 @@ def _generate_broll(
         )
         if enabled and generated is None:
             source_broll.record_no_free_gaps(project_dir)
-    except SystemExit as e:
-        detail = str(e)
     except Exception as e:  # noqa: BLE001 - counted, not fatal
         detail = repr(e)
     else:

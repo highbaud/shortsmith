@@ -262,6 +262,13 @@ def generate(
     fresh_photo: bool = False,
     sources: str | None = None,
 ) -> Path | None:
+    """Draft the auto b-roll slides for one short.
+
+    Returns the path of the written broll.auto.json. Returns None when the short
+    has no free gap, and also after a dry run, which prints the slides as JSON
+    and writes nothing. Raises FileNotFoundError when the short has no transcript;
+    only main() turns that into SystemExit.
+    """
     short_dir = short_dir.resolve()
     enabled = source_broll.enabled_sources(short_dir, sources)
     words = _load_words(short_dir)

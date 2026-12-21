@@ -35,7 +35,6 @@ log = logging.getLogger(__name__)
 
 def align_all(manifests: list[ClipManifest], cfg: Config) -> list[ClipManifest]:
     """Produce a `.words.json` next to each clip; set m['words_path']."""
-    # Build the job list (clip mp4 -> sibling words.json).
     jobs: list[tuple[ClipManifest, Path, Path]] = []
     for m in manifests:
         # Same fallback chain as every other step: resuming with --from-step 6
