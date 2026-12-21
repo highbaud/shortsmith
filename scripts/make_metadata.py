@@ -90,7 +90,7 @@ def build_project_metadata(project_dir: Path, clips_by_rank: dict[int, dict]) ->
     hook = clip.get("hook") or {}
     keywords = _broll_keywords(project_dir)
     overline = (hook.get("overline") or "").strip()
-    if overline and overline not in keywords:
+    if overline and overline.lower() not in {k.lower() for k in keywords}:
         keywords.insert(0, overline)
 
     return {
@@ -112,20 +112,32 @@ def build_project_metadata(project_dir: Path, clips_by_rank: dict[int, dict]) ->
     }
 
 
+def _load_clips_by_rank(src_dir: Path) -> dict[int, dict]:
+    """Picks keyed by rank. A clip with a bad rank is skipped, not the whole file."""
+    clips_path = src_dir / "_clips.json"
+    clips_by_rank: dict[int, dict] = {}
+    if not clips_path.exists():
+        return clips_by_rank
+    try:
+        clips = json.loads(clips_path.read_text(encoding="utf-8"))
+        for c in clips:
+            if not isinstance(c, dict) or c.get("rank") is None:
+                continue
+            try:
+                clips_by_rank[int(c["rank"])] = c
+            except (ValueError, TypeError):
+                print(f"warning: {src_dir.name}: clip with invalid rank {c['rank']!r} skipped")
+    except (json.JSONDecodeError, OSError, ValueError, TypeError) as e:
+        print(f"warning: {src_dir.name}: _clips.json unreadable ({e})")
+    return clips_by_rank
+
+
 def main() -> int:
     written = 0
     for src_dir in sorted(AUTO_SHORTS_ROOT.iterdir()):
         if not src_dir.is_dir():
             continue
-        clips_path = src_dir / "_clips.json"
-        clips_by_rank: dict[int, dict] = {}
-        if clips_path.exists():
-            try:
-                for c in json.loads(clips_path.read_text(encoding="utf-8")):
-                    if isinstance(c, dict) and c.get("rank") is not None:
-                        clips_by_rank[int(c["rank"])] = c
-            except (json.JSONDecodeError, OSError, ValueError, TypeError) as e:
-                print(f"warning: {src_dir.name}: _clips.json unreadable ({e})")
+        clips_by_rank = _load_clips_by_rank(src_dir)
         for project_dir in sorted(src_dir.glob("short-*")):
             if not project_dir.is_dir():
                 continue
