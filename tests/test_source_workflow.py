@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from shortsmith.rendering import finalize, render_remotion, render_stamp
+from shortsmith.rendering import finalize, finalize_exports, render_remotion, render_stamp
 
 
 @pytest.fixture
@@ -83,13 +83,13 @@ def test_source_run_stops_before_copying_an_old_video_when_base_is_missing(
 ) -> None:
     (project / "renders" / "final.mp4").unlink()
     (project / "renders" / "final_remotion.mp4").write_bytes(b"old source render")
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", project.parent.parent)
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", project.parent.parent)
     # The source folder layout is AUTO_SHORTS_ROOT/source/short-NN-name.
     source_root = project.parent / "source"
     source_root.mkdir()
     target = source_root / project.name
     project.rename(target)
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", source_root.parent)
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", source_root.parent)
     monkeypatch.setattr(finalize, "SHORTSMITH_ROOT", source_root.parent / "test-code")
     with pytest.raises(RuntimeError, match="Old videos were not copied"):
         finalize.phase0_remotion("minimal", sources="off")
@@ -106,14 +106,14 @@ def test_source_updates_never_consolidate_a_stale_sound_render(
     old = project / "renders" / "final_sfx.mp4"
     old.write_bytes(b"old render with source screenshots")
     os.utime(old, ns=(fresh.stat().st_atime_ns, fresh.stat().st_mtime_ns - 1_000_000))
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", project.parent.parent)
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", project.parent.parent)
     source_root = project.parent / "source"
     source_root.mkdir()
     target = source_root / project.name
     project.rename(target)
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", source_root.parent)
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", source_root.parent)
     final_folder = source_root.parent / "output"
-    monkeypatch.setattr(finalize, "ALL_DIR", final_folder)
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", final_folder)
 
     def probe(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         assert Path(command[0]).stem.lower() == "ffprobe"

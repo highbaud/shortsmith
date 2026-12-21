@@ -288,3 +288,33 @@ def test_unresolved_person_yields_no_candidates(monkeypatch: pytest.MonkeyPatch)
     identity, candidates = pp.resolve_photo_candidates(fetch, "Nobody At All", "")
     assert identity is None
     assert candidates == []
+
+
+@pytest.mark.parametrize(
+    ("title", "origin", "width", "name", "others", "expected"),
+    [
+        ("Elon Musk portrait.jpg", "P18", 0, "Elon Musk", set(), (44, (
+            "designated portrait (P18)", "full name in filename",
+            "filename leads with the name", "portrait/headshot"))),
+        ("Tim Scott and Scott Bessent.jpg", "depicts", 1280, "Scott Bessent", None, (-14, (
+            "full name in filename", "looks like a group photo"))),
+        ("Michael Saylor and Elon Musk.jpg", "category", 1280, "Elon Musk", {"saylor"}, (-44, (
+            "full name in filename", "looks like a group photo",
+            "another known person in frame (saylor)"))),
+        ("Elon Musk and Saylor (cropped).jpg", "depicts", 500, "Elon Musk", {"saylor"}, (-12, (
+            "full name in filename", "filename leads with the name",
+            "another known person in frame (saylor)"))),
+    ],
+)
+def test_score_candidate_exact_scores_and_reason_order(
+    title: str, origin: str, width: int, name: str, others: set[str] | None, expected: tuple
+) -> None:
+    assert pp.score_candidate(title, origin, width, name, others) == expected
+
+
+def test_other_person_reason_does_not_depend_on_set_order() -> None:
+    # Two known surnames match. The reason used to name whichever the set yielded first.
+    _score, reasons = pp.score_candidate(
+        "Michael Saylor and Elon Musk.jpg", "category", 2000, "Elon Musk", {"saylor", "michael"}
+    )
+    assert reasons[-1] == "another known person in frame (michael)"

@@ -11,13 +11,14 @@ import sys
 import pytest
 
 from scripts import calibrate
-from shortsmith.rendering import add_sfx, render_remotion
+from shortsmith.rendering import add_sfx
+from shortsmith.rendering.render_remotion import _broll_spec
 
 
 class TestAddSfxSkipsStagedTemps:
     """A crashed render leaves `renders/_base.mp4` or `_sfx_tmp.mp4` behind. When
     one of those was the newest file, add_sfx mixed the sound effects onto the
-    uncaptioned staged copy and shipped it. finalize.best_render already skipped
+    uncaptioned staged copy and shipped it. finalize_exports.best_render already skipped
     them; add_sfx was the only reader that did not."""
 
     def _project(self, tmp_path, monkeypatch, names):
@@ -53,7 +54,7 @@ def test_an_unreadable_broll_auto_json_does_not_escape_the_merge(tmp_path, monke
     short.mkdir()
     auto = short / "broll.auto.json"
     auto.mkdir()          # a directory reads as OSError, not a decode error
-    merged = render_remotion._merge_broll(short, None)
+    merged = _broll_spec.merge_broll(short, None)
     assert merged == []
 
 

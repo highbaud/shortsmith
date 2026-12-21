@@ -18,6 +18,7 @@ import logging
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from shortsmith import sfx
@@ -91,24 +92,106 @@ def find_latest_non_sfx_render(work_slug: str, rank: int) -> tuple[Path, Path] |
     return None
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
-
+def _parse_overwrite() -> bool:
     import argparse
 
     parser = argparse.ArgumentParser(description="Mix sound effects over every rendered short.")
     parser.add_argument("--overwrite", action="store_true", help="Replace project renders in place.")
     args, _unknown = parser.parse_known_args()
-    overwrite = args.overwrite
+    return args.overwrite
+
+
+def _environment_ready() -> bool:
     missing_tools = [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]
     if missing_tools:
         log.error("Not on PATH: %s. Run `uv run shortsmith doctor` for install hints.",
                   ", ".join(missing_tools))
-        return 1
+        return False
     if not WORK_ROOT.is_dir():
         log.error("No work dir yet: %s. Run the pipeline first.", WORK_ROOT)
+        return False
+    return True
+
+
+def _mix_clip(final: Path, proj: Path, events: list[sfx.SfxEvent], sfx_map: dict[str, list[Path]],
+              cfg: Config, overwrite: bool) -> tuple[bool, Path]:
+    """Mix `events` over `final`; returns (ok, output path)."""
+    # Always write the SFX output into the project's renders/ dir.
+    rdir = proj / "renders"
+    rdir.mkdir(parents=True, exist_ok=True)
+    out = final if (overwrite and final.parent == rdir) else rdir / "final_sfx.mp4"
+    tmp = rdir / "_sfx_tmp.mp4"
+    ok = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
+    if ok:
+        tmp.replace(out)
+    else:
+        tmp.unlink(missing_ok=True)
+    return ok, out
+
+
+def _add_sfx_to_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None],
+                  sfx_map: dict[str, list[Path]], cfg: Config, overwrite: bool,
+                  counts: Counter[str]) -> None:
+    rank = clip.get("rank")
+    if not isinstance(rank, int):
+        counts["skipped"] += 1
+        return
+    found = find_latest_non_sfx_render(wd.name, rank)
+    if not found:
+        counts["skipped"] += 1
+        return
+    proj, final = found
+    wp = words_by_rank.get(rank)
+    try:
+        words = load_optional_manifest_words(wp)
+    except (OSError, ValueError) as exc:
+        log.error("Cannot load words for %s/short-%02d from %s: %s", wd.name, rank, wp, exc)
+        counts["failed"] += 1
+        return
+    try:
+        dur = _probe_duration(final)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        # A guessed 0.0 would stack every SFX on frame 1, so the clip fails instead.
+        log.error("Cannot read the duration of %s: %s", final, exc)
+        counts["failed"] += 1
+        return
+    events = sfx.plan_events(clip, words, sfx_map, cfg, dur)
+    ok, out = _mix_clip(final, proj, events, sfx_map, cfg, overwrite)
+    if not ok:
+        counts["failed"] += 1
+        return
+    counts["applied"] += 1
+    applied = counts["applied"]
+    if applied <= 5 or applied % 50 == 0:
+        log.info("%s/short-%02d: %d events -> %s", wd.name[:28], rank, len(events), out.name)
+
+
+def _add_sfx_to_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, overwrite: bool,
+                      counts: Counter[str]) -> bool:
+    """Process one work dir; returns True when it counts as done."""
+    clips_p, cm_p = wd / "clips.json", wd / "cut_manifests.json"
+    if not any(p.exists() or p.is_symlink() for p in (clips_p, cm_p)):
+        return False
+    try:
+        clips, words_by_rank = load_sfx_state(wd)
+    except (OSError, ValueError) as exc:
+        log.error("Cannot load SFX state for %s: %s", wd, exc)
+        counts["failed"] += 1
+        return False
+    if not clips:
+        return False
+    for clip in clips:
+        _add_sfx_to_clip(wd, clip, words_by_rank, sfx_map, cfg, overwrite, counts)
+    return True
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+                        datefmt="%H:%M:%S")
+
+    overwrite = _parse_overwrite()
+    if not _environment_ready():
         return 1
     cfg = Config()
     sfx_map = sfx.load_sfx_map(SFX_DIR)
@@ -117,67 +200,15 @@ def main() -> int:
         return 1
     log.info("SFX slots available: %s", ", ".join(sorted(sfx_map)))
 
-    done = applied = skipped = failed = 0
+    counts: Counter[str] = Counter()
+    done = 0
     for wd in sorted(WORK_ROOT.iterdir()):
-        if not wd.is_dir():
-            continue
-        clips_p, cm_p = wd / "clips.json", wd / "cut_manifests.json"
-        if not any(p.exists() or p.is_symlink() for p in (clips_p, cm_p)):
-            continue
-        try:
-            clips, words_by_rank = load_sfx_state(wd)
-        except (OSError, ValueError) as exc:
-            log.error("Cannot load SFX state for %s: %s", wd, exc)
-            failed += 1
-            continue
-        if not clips:
-            continue
-
-        for clip in clips:
-            rank = clip.get("rank")
-            if not isinstance(rank, int):
-                skipped += 1
-                continue
-            found = find_latest_non_sfx_render(wd.name, rank)
-            if not found:
-                skipped += 1
-                continue
-            proj, final = found
-            wp = words_by_rank.get(rank)
-            try:
-                words = load_optional_manifest_words(wp)
-            except (OSError, ValueError) as exc:
-                log.error("Cannot load words for %s/short-%02d from %s: %s", wd.name, rank, wp, exc)
-                failed += 1
-                continue
-            try:
-                dur = _probe_duration(final)
-            except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                # A guessed 0.0 would stack every SFX on frame 1, so the clip fails instead.
-                log.error("Cannot read the duration of %s: %s", final, exc)
-                failed += 1
-                continue
-            events = sfx.plan_events(clip, words, sfx_map, cfg, dur)
-            # Always write the SFX output into the project's renders/ dir.
-            rdir = proj / "renders"
-            rdir.mkdir(parents=True, exist_ok=True)
-            out = final if (overwrite and final.parent == rdir) else rdir / "final_sfx.mp4"
-            tmp = rdir / "_sfx_tmp.mp4"
-            ok = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
-            if ok:
-                tmp.replace(out)
-                applied += 1
-                if applied <= 5 or applied % 50 == 0:
-                    log.info("%s/short-%02d: %d events -> %s",
-                             wd.name[:28], rank, len(events), out.name)
-            else:
-                tmp.unlink(missing_ok=True)
-                failed += 1
-        done += 1
+        if wd.is_dir() and _add_sfx_to_work_dir(wd, sfx_map, cfg, overwrite, counts):
+            done += 1
 
     log.info("DONE. work_dirs=%d applied=%d skipped(no render)=%d failed=%d",
-             done, applied, skipped, failed)
-    return 0 if failed == 0 else 1
+             done, counts["applied"], counts["skipped"], counts["failed"])
+    return 0 if counts["failed"] == 0 else 1
 
 
 if __name__ == "__main__":

@@ -16,12 +16,11 @@ from __future__ import annotations
 import json
 import logging
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import SFX_DIR
 
 log = logging.getLogger("build_sfx")
@@ -131,9 +130,9 @@ CURATION: dict[str, list[tuple[str, str]]] = {
 
 
 def measure_peak_db(p: Path) -> float | None:
-    out = subprocess.run(
+    out = run_command(
         [resolve_executable("ffmpeg"), "-hide_banner", "-i", str(p), "-af", "volumedetect", "-f", "null", "-"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", timeout=CLIP_TIMEOUT_S,
     )
     if out.returncode != 0:
         return None
@@ -153,10 +152,10 @@ def normalize_one(src: Path, dst: Path) -> bool:
         f"volume={gain_db:.2f}dB,"
         "aresample=48000"
     )
-    proc = subprocess.run(
+    proc = run_command(
         [resolve_executable("ffmpeg"), "-y", "-hide_banner", "-i", str(src),
          "-af", af, "-ac", "2", "-ar", "48000", str(dst)],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", timeout=CLIP_TIMEOUT_S,
     )
     if proc.returncode != 0 or not dst.exists():
         log.error("normalize failed for %s: %s", src.name, (proc.stderr or "")[-300:])

@@ -49,6 +49,25 @@ def _write_words(path: Path, words: list[dict]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _flat_words(aligned: dict) -> list[dict]:
+    words: list[dict] = []
+    for seg in aligned.get("segments", []):
+        for w in seg.get("words", []):
+            # Aligned words always carry start/end; the rare unaligned
+            # token (e.g. pure punctuation) is skipped.
+            if "start" not in w or "end" not in w:
+                continue
+            text = str(w.get("word", "")).strip()
+            if not text:
+                continue
+            words.append({
+                "text": text,
+                "start": round(float(w["start"]), 3),
+                "end": round(float(w["end"]), 3),
+            })
+    return words
+
+
 def main() -> int:
     payload = sys.stdin.read()
     jobs = json.loads(payload)
@@ -96,21 +115,7 @@ def main() -> int:
                 return_char_alignments=False,
             )
 
-            words: list[dict] = []
-            for seg in aligned.get("segments", []):
-                for w in seg.get("words", []):
-                    # Aligned words always carry start/end; the rare unaligned
-                    # token (e.g. pure punctuation) is skipped.
-                    if "start" not in w or "end" not in w:
-                        continue
-                    text = str(w.get("word", "")).strip()
-                    if not text:
-                        continue
-                    words.append({
-                        "text": text,
-                        "start": round(float(w["start"]), 3),
-                        "end": round(float(w["end"]), 3),
-                    })
+            words = _flat_words(aligned)
 
             out_path.parent.mkdir(parents=True, exist_ok=True)
             _write_words(out_path, words)

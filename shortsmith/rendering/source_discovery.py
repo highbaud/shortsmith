@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import SOURCE_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.records import TranscriptWord
 
 
@@ -105,8 +105,10 @@ def _grok_process(prompt: str) -> subprocess.CompletedProcess[str]:
     options: dict[str, Any] = {}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
-    return subprocess.run(
+    return run_command(
         [resolved_command, "--single", "--model", "grok-build", "--reasoning-effort", "low", prompt],
+        timeout=SOURCE_TIMEOUT_S,
+        tree=True,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -128,6 +130,8 @@ def _grok_hidden(prompt: str) -> str:
     with tempfile.TemporaryDirectory(prefix="shortsmith-grok-") as directory:
         source, dest = Path(directory) / "input.json", Path(directory) / "output.json"
         source.write_text(json.dumps({"prompt": prompt}, ensure_ascii=True), encoding="utf-8")
+        # No deadline: the worker it starts is bounded by _grok_process. A deadline here
+        # would kill only this launcher and orphan the worker.
         launch = subprocess.run(
             [
                 resolve_executable("wscript.exe"),
@@ -169,6 +173,17 @@ def discover_tweets(words: Sequence[TranscriptWord]) -> list[dict]:
     return [item for item in _parse_discovery_items(_grok_hidden(prompt)) if item.get("kind") == "tweets"]
 
 
+def _is_reusable_stage(cached: object, kinds: frozenset[str]) -> bool:
+    """A prior stage result that completed for these kinds with well-formed items."""
+    return (
+        isinstance(cached, dict)
+        and cached.get("status") == "complete"
+        and cached.get("kinds") == sorted(kinds)
+        and isinstance(cached.get("items"), list)
+        and all(isinstance(item, dict) for item in cached["items"])
+    )
+
+
 def discover_stages(
     words: Sequence[TranscriptWord], enabled: frozenset[str], previous: dict, review: list[dict]
 ) -> tuple[list[dict], dict]:
@@ -181,13 +196,7 @@ def discover_stages(
         if not kinds:
             continue
         cached = previous.get(stage, {})
-        if (
-            isinstance(cached, dict)
-            and cached.get("status") == "complete"
-            and cached.get("kinds") == sorted(kinds)
-            and isinstance(cached.get("items"), list)
-            and all(isinstance(item, dict) for item in cached["items"])
-        ):
+        if _is_reusable_stage(cached, kinds):
             states[stage] = cached
             items.extend(cached["items"])
             continue

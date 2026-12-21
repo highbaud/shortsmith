@@ -118,29 +118,14 @@ def fix_words(words: list[TranscriptWord]) -> list[TranscriptWord]:
         low = core.lower()
 
         if i + 1 < len(words):
-            nxt = words[i + 1]
-            _npre, ncore, nsuf = _split(word_text(nxt))
-            merge = MERGES.get((low, ncore.lower()))
-            if merge and (core[:1].isupper() or prev == merge[1]):
-                spelling = merge[0]
-                merged: TranscriptWord = {**word, "text": f"{pre}{spelling}{nsuf}"}
-                # The merged word runs to the second token's end. When neither
-                # token carries one (a transcript whose words were never
-                # aligned), leave the key absent rather than writing a null
-                # that every timing consumer would read as a number.
-                end = nxt.get("end", word.get("end"))
-                if end is not None:
-                    merged["end"] = end
-                out.append(merged)
-                prev = spelling.lower()
+            merged = _merge_pair(word, words[i + 1], pre, core, prev)
+            if merged is not None:
+                out.append(merged[0])
+                prev = merged[1]
                 i += 2
                 continue
 
-        fixed: str | None = ALWAYS.get(low)
-        if fixed is None and low in GATED:
-            spelling, first, first_only = GATED[low]
-            if prev == first or (not first_only and core[:1].isupper()):
-                fixed = spelling
+        fixed = _respelling(core, prev)
         if fixed is not None and fixed != core:
             out.append({**word, "text": f"{pre}{fixed}{suf}"})
         else:
@@ -148,3 +133,34 @@ def fix_words(words: list[TranscriptWord]) -> list[TranscriptWord]:
         prev = low
         i += 1
     return out
+
+
+def _merge_pair(
+    word: TranscriptWord, nxt: TranscriptWord, pre: str, core: str, prev: str,
+) -> tuple[TranscriptWord, str] | None:
+    """Merge a name Whisper split in two; return (merged word, its lower-case spelling)."""
+    _npre, ncore, nsuf = _split(word_text(nxt))
+    merge = MERGES.get((core.lower(), ncore.lower()))
+    if not merge or not (core[:1].isupper() or prev == merge[1]):
+        return None
+    spelling = merge[0]
+    merged: TranscriptWord = {**word, "text": f"{pre}{spelling}{nsuf}"}
+    # The merged word runs to the second token's end. When neither
+    # token carries one (a transcript whose words were never
+    # aligned), leave the key absent rather than writing a null
+    # that every timing consumer would read as a number.
+    end = nxt.get("end", word.get("end"))
+    if end is not None:
+        merged["end"] = end
+    return merged, spelling.lower()
+
+
+def _respelling(core: str, prev: str) -> str | None:
+    """The corrected spelling of one token, or None when it stays as heard."""
+    low = core.lower()
+    fixed: str | None = ALWAYS.get(low)
+    if fixed is None and low in GATED:
+        spelling, first, first_only = GATED[low]
+        if prev == first or (not first_only and core[:1].isupper()):
+            fixed = spelling
+    return fixed

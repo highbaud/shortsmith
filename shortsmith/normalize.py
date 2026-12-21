@@ -14,10 +14,9 @@ from __future__ import annotations
 import json
 import logging
 import math
-import subprocess
 from pathlib import Path
 
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from .config import Config
 
 log = logging.getLogger(__name__)
@@ -90,10 +89,10 @@ def loudnorm_two_pass(in_wav: Path, out_wav: Path, cfg: Config) -> bool:
     import shutil
 
     # Pass 1 — measure.
-    measure = subprocess.run(
+    measure = run_command(
         [resolve_executable("ffmpeg"), "-hide_banner", "-i", str(in_wav),
          "-af", build_measure_filter(cfg), "-f", "null", "-"],
-        capture_output=True, text=True, encoding="utf-8",
+        timeout=CLIP_TIMEOUT_S, capture_output=True, text=True, encoding="utf-8",
     )
     measured = _parse_loudnorm_json(measure.stderr) if measure.returncode == 0 else None
     if measured is None:
@@ -103,11 +102,11 @@ def loudnorm_two_pass(in_wav: Path, out_wav: Path, cfg: Config) -> bool:
         return False
 
     # Pass 2 — apply.
-    apply = subprocess.run(
+    apply = run_command(
         [resolve_executable("ffmpeg"), "-y", "-hide_banner", "-i", str(in_wav),
          "-af", build_apply_filter(cfg, measured),
          "-ar", "48000", str(out_wav)],
-        capture_output=True, text=True, encoding="utf-8",
+        timeout=CLIP_TIMEOUT_S, capture_output=True, text=True, encoding="utf-8",
     )
     if apply.returncode != 0 or not out_wav.exists():
         log.warning("loudnorm pass-2 apply failed for %s; copying unnormalized",

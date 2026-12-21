@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from shortsmith import layouts
-from shortsmith.rendering import finalize
-from shortsmith.rendering import render_remotion as rr
+from shortsmith.rendering import finalize, finalize_exports
+from shortsmith.rendering.render_remotion import _broll_spec, _split_stack
 
 
 @pytest.fixture
@@ -35,8 +35,8 @@ def test_an_unreadable_manual_broll_raises_a_catchable_error(short: Path, payloa
     """BrollSpecError, not SystemExit: finalize guards each short with
     `except Exception`, which SystemExit walks straight through."""
     write_broll(short, payload)
-    with pytest.raises(rr.BrollSpecError):
-        rr._load_broll(short, None)
+    with pytest.raises(_broll_spec.BrollSpecError):
+        _broll_spec._load_broll(short, None)
 
 
 @pytest.mark.parametrize("slide", [
@@ -48,8 +48,8 @@ def test_a_bad_manual_slide_is_reported_and_dropped_not_raised(
     short: Path, slide: object, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write_broll(short, json.dumps([slide]))
-    merged = rr._merge_broll(short, None)          # used to raise in the sort
-    assert rr._validate_broll(merged, [], 30.0) == []
+    merged = _broll_spec.merge_broll(short, None)          # used to raise in the sort
+    assert _broll_spec.validate_broll(merged, [], 30.0) == []
     assert "bad start/end" in capsys.readouterr().out
 
 
@@ -58,7 +58,7 @@ def test_good_manual_slides_still_come_back_in_time_order(short: Path) -> None:
         {"type": "logo", "start": 8, "end": 9},
         {"type": "logo", "start": 2, "end": 3},
     ]))
-    assert [s["start"] for s in rr._merge_broll(short, None)] == [2, 8]
+    assert [s["start"] for s in _broll_spec.merge_broll(short, None)] == [2, 8]
 
 
 # --- layout presets ------------------------------------------------------- #
@@ -84,8 +84,8 @@ def test_a_broken_preset_stops_a_split_stack_render_with_a_usable_message(
     (short.parent / "_clips.json").write_text(json.dumps(
         [{"rank": 1, "layout": "split-stack", "layout_preset": "broken"}]),
         encoding="utf-8")
-    with pytest.raises(rr.LayoutPresetError, match="cannot be loaded"):
-        rr._split_stack_layout(short)
+    with pytest.raises(_split_stack.LayoutPresetError, match="cannot be loaded"):
+        _split_stack.split_stack_layout(short)
 
 
 # --- consolidation -------------------------------------------------------- #
@@ -97,10 +97,10 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     proj = auto / "0805" / "short-01-topic"
     (proj / "renders").mkdir(parents=True)
     (proj / "renders" / "final_remotion.mp4").write_bytes(b"mp4")
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", auto)
-    monkeypatch.setattr(finalize, "WORK_ROOT", tmp_path / "work")
-    monkeypatch.setattr(finalize, "KIT_RENDERS", tmp_path / "renders")
-    monkeypatch.setattr(finalize, "ALL_DIR", tmp_path / "renders" / "_all")
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", auto)
+    monkeypatch.setattr(finalize_exports, "WORK_ROOT", tmp_path / "work")
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", tmp_path / "renders")
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", tmp_path / "renders" / "_all")
     monkeypatch.setattr(finalize, "_qa_streams", lambda p: (True, 1080, 1920))
     return tmp_path
 

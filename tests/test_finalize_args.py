@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shortsmith.rendering import finalize
+from shortsmith.rendering import finalize, finalize_exports
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +21,13 @@ def _stub_sfx_map(monkeypatch: pytest.MonkeyPatch) -> None:
     the arg-routing tests; the actual phase functions are mocked anyway.
     """
     monkeypatch.setattr(finalize.sfx, "load_sfx_map", lambda: {"swipe-in": [Path("x.wav")]})
+
+
+@pytest.fixture(autouse=True)
+def _isolated_render_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """main() runs the disk guard, which would mkdir the real <kit>/renders."""
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", tmp_path / "renders")
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", tmp_path / "renders" / "_all")
 
 
 def _run(*args) -> int:
@@ -117,7 +124,7 @@ def test_phase0_finishes_every_short_then_fails_on_a_render_error(
         return proj / "renders" / "final_remotion.mp4"
 
     monkeypatch.setattr(finalize, "_clear_remotion_cache", lambda: None)
-    monkeypatch.setattr(finalize, "scoped_projects", lambda _slugs: [(tmp_path, bad), (tmp_path, good)])
+    monkeypatch.setattr(finalize_exports, "scoped_projects", lambda _slugs: [(tmp_path, bad), (tmp_path, good)])
     monkeypatch.setattr(apply_remotion, "apply_remotion", render)
     monkeypatch.delenv("SHORTSMITH_BROLL_SOURCES", raising=False)
     with pytest.raises(RuntimeError, match="Remotion render failed for: short-02-bad"):

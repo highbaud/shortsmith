@@ -172,3 +172,18 @@ def test_non_retriable_status_aborts(
 
     assert data is None
     assert mock_open.call_count == 1
+
+
+@pytest.mark.parametrize("url", ["file:///C:/Windows/win.ini", "ftp://x.test/a.png", "data:,x", "x.png"])
+def test_non_web_urls_are_refused_before_cache_or_network(
+    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Photo URLs come from API responses, so only http(s) may be fetched."""
+    monkeypatch.setattr(broll_assets, "_CACHE_DIR", tmp_path)
+    monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
+    broll_assets._cache_path_for(url).write_bytes(b"planted")
+
+    with patch("urllib.request.urlopen") as mock_open:
+        assert broll_assets._http_get(url) is None
+
+    mock_open.assert_not_called()

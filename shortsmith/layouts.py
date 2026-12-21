@@ -142,7 +142,7 @@ def load_preset(name: str | None = None) -> LayoutSpec:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         # A ValueError, so callers that already translate a bad preset into an
-        # actionable message (render_remotion._split_stack_layout) catch it
+        # actionable message (render_remotion._split_stack.split_stack_layout) catch it
         # instead of seeing a bare AttributeError from .items() below.
         raise ValueError(
             f"Layout preset {name!r} at {path} must be a JSON object, "

@@ -92,9 +92,7 @@ def test_regression_stale_extension_does_not_shadow_a_fresh_pick(
     (people_dir / "person.jpg").write_bytes(b"stale")
     fresh = people_dir / "person.png"
 
-    for stale in broll_assets._cached_person_photos("person"):
-        if stale != fresh:
-            stale.unlink(missing_ok=True)
+    broll_assets._clear_stale_photos("person", fresh)
     fresh.write_bytes(b"fresh")
 
     assert [p.name for p in people_dir.iterdir()] == ["person.png"]

@@ -80,17 +80,17 @@ def phrase_mentions(
     ]
 
 
-def resolve_source_timing(
-    item: dict, words: Sequence[TranscriptWord], gaps: list[tuple[float, float]]
-) -> tuple[float, float]:
+def _check_in_transcript(item: dict, transcript: str) -> str:
     query = normalize_text(item.get("query", ""))
-    transcript = normalize_text(transcript_text(words))
     if not query or f" {query} " not in f" {transcript} ":
         raise ValueError("query does not occur in the transcript")
     entity_name = normalize_text(item.get("entity_name", item["query"]))
     if not entity_name or f" {entity_name} " not in f" {transcript} ":
         raise ValueError("entity_name does not occur in the transcript")
-    mentions = phrase_mentions(query, transcript_tokens(words))
+    return query
+
+
+def _mention_window(item: dict, mentions: list[tuple[float, float]]) -> tuple[float, float]:
     if "start" in item or "end" in item:
         start, end = float(item["start"]), float(item["end"])
         if not any(start < right and end > left for left, right in mentions):
@@ -99,14 +99,29 @@ def resolve_source_timing(
         start, end = mentions[0]
     if not all(math.isfinite(t) for t in (start, end)) or end <= start or start < 0:
         raise ValueError("source times must be finite, nonnegative, and end after start")
+    return start, end
+
+
+def _fit_to_gap(
+    item: dict, start: float, end: float, left: float, right: float
+) -> tuple[float, float]:
+    if "start" in item:
+        return max(left, start), min(right, end)
+    duration = min(CUTAWAY_DURATION, right - left)
+    begin = max(left, min(start, right - duration))
+    return begin, begin + duration
+
+
+def resolve_source_timing(
+    item: dict, words: Sequence[TranscriptWord], gaps: list[tuple[float, float]]
+) -> tuple[float, float]:
+    transcript = normalize_text(transcript_text(words))
+    query = _check_in_transcript(item, transcript)
+    mentions = phrase_mentions(query, transcript_tokens(words))
+    start, end = _mention_window(item, mentions)
     for left, right in gaps:
         if left <= (start + end) / 2 <= right:
-            if "start" in item:
-                timing = max(left, start), min(right, end)
-            else:
-                duration = min(CUTAWAY_DURATION, right - left)
-                begin = max(left, min(start, right - duration))
-                timing = begin, begin + duration
+            timing = _fit_to_gap(item, start, end, left, right)
             if not any(timing[0] < b and timing[1] > a for a, b in mentions):
                 raise ValueError("Final source times do not overlap the transcript mention")
             return timing
@@ -144,6 +159,38 @@ def identity_text(value: str, names: list[str]) -> str:
     return " ".join(token[0] for token in identity_tokens(tokens, names))
 
 
+def _anchor_candidates(query: str, source: str) -> list[str]:
+    if _ENTITY_TOKEN in query.split():
+        return [query] if query.startswith(_ENTITY_TOKEN + " ") else []
+    auxiliaries = "|".join(sorted(_SUBJECT_AUXILIARIES))
+    pattern = rf"(?<!\S){_ENTITY_TOKEN}(?: (?:{auxiliaries}))* {re.escape(query)}(?!\S)"
+    return re.findall(pattern, source)
+
+
+def _selected_mentions(
+    item: dict, words: Sequence[TranscriptWord], timing: tuple[float, float]
+) -> list[tuple[float, float]]:
+    mentions = phrase_mentions(normalize_text(item["query"]), transcript_tokens(words))
+    if "start" in item:
+        return [span for span in mentions if timing[0] < span[1] and timing[1] > span[0]]
+    return mentions[:1]
+
+
+def _anchor_is_selected(
+    anchor: str,
+    query: str,
+    tokens: list[tuple[str, float, float]],
+    selected: list[tuple[float, float]],
+) -> bool:
+    size = len(anchor.split())
+    prefix = size - len(query.split())
+    for index in range(len(tokens) - size + 1):
+        if " ".join(token[0] for token in tokens[index : index + size]) == anchor:
+            if (tokens[index + prefix][1], tokens[index + size - 1][2]) in selected:
+                return True
+    return False
+
+
 def validate_claim_anchor(
     item: dict, quote: str, names: list[str], words: Sequence[TranscriptWord], timing: tuple[float, float]
 ) -> str:
@@ -158,29 +205,10 @@ def validate_claim_anchor(
         return query  # An entity photo is a reference, not an event claim.
     if _CLAUSE_CHANGES.intersection(query.split()):
         raise ValueError("Source subject/claim anchor crosses different clauses")
-    if _ENTITY_TOKEN in query.split():
-        anchors = [query] if query.startswith(_ENTITY_TOKEN + " ") else []
-    else:
-        auxiliaries = "|".join(sorted(_SUBJECT_AUXILIARIES))
-        pattern = rf"(?<!\S){_ENTITY_TOKEN}(?: (?:{auxiliaries}))* {re.escape(query)}(?!\S)"
-        anchors = re.findall(pattern, source)
+    anchors = _anchor_candidates(query, source)
     tokens = identity_tokens(transcript_tokens(words), names)
-    mentions = phrase_mentions(normalize_text(item["query"]), transcript_tokens(words))
-    selected = (
-        [span for span in mentions if timing[0] < span[1] and timing[1] > span[0]]
-        if "start" in item
-        else mentions[:1]
-    )
+    selected = _selected_mentions(item, words, timing)
     for anchor in anchors:
-        if f" {anchor} " not in f" {source} ":
-            continue
-        prefix = len(anchor.split()) - len(query.split())
-        for index in range(len(tokens) - len(anchor.split()) + 1):
-            if (
-                " ".join(token[0] for token in tokens[index : index + len(anchor.split())])
-                == anchor
-            ):
-                span = tokens[index + prefix][1], tokens[index + len(anchor.split()) - 1][2]
-                if span in selected:
-                    return anchor
+        if f" {anchor} " in f" {source} " and _anchor_is_selected(anchor, query, tokens, selected):
+            return anchor
     raise ValueError("Source subject and claim are not grounded at the selected transcript mention")

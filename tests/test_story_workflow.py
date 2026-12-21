@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
-from shortsmith import config, cut_clips, find_clips, pipeline, story_review
+from shortsmith import config, cut_clips, find_clips, pipeline
 from shortsmith.config import Config
 from shortsmith.pipeline import cli
-from shortsmith.rendering import finalize
+from shortsmith.rendering import finalize_exports
+from shortsmith.story_review import approval, prompt
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def fake_claude(monkeypatch, picks, reviews=None, failure=None):
 
     def create(**kwargs):
         requests.append(kwargs)
-        if kwargs["system"] == story_review.SYSTEM_PROMPT:
+        if kwargs["system"] == prompt.SYSTEM_PROMPT:
             if failure:
                 raise failure
             payload = json.loads(kwargs["messages"][0]["content"])
@@ -100,7 +101,7 @@ def test_new_picks_keep_only_passes_and_preserve_all_decisions(monkeypatch, tmp_
     assert issue["selected_quote"] == "That plan"
     assert "Generated hook" not in requests[1]["messages"][0]["content"]
     assert "viral_score" not in requests[1]["messages"][0]["content"]
-    assert clips[0]["story_review"]["source_digest"] == story_review.source_digest(words)
+    assert clips[0]["story_review"]["source_digest"] == approval.source_digest(words)
     assert (words, picks) == original
 
 
@@ -296,10 +297,10 @@ def assert_saved_exports_still_selected(monkeypatch, tmp_path, work, picks):
     stale.mkdir()
     stale_export = exports / f"source__{stale.name}.mp4"
     stale_export.write_bytes(b"stale export")
-    monkeypatch.setattr(finalize, "WORK_ROOT", work.parent)
-    monkeypatch.setattr(finalize, "ALL_DIR", exports)
+    monkeypatch.setattr(finalize_exports, "WORK_ROOT", work.parent)
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", exports)
 
-    assert finalize._current_projects(source) == expected
+    assert finalize_exports._current_projects(source) == expected
 
     assert {path.name for path in exports.iterdir()} == {
         f"source__{project.name}.mp4" for project in expected
@@ -324,7 +325,7 @@ def test_explicit_resume_check_holds_clips_before_any_cut(monkeypatch, tmp_path,
 
     assert result.exit_code == 1, result.output
     assert len(requests) == 1
-    assert requests[0]["system"] == story_review.SYSTEM_PROMPT
+    assert requests[0]["system"] == prompt.SYSTEM_PROMPT
     assert media_calls == []
     assert (work / "clips.json").read_bytes() == original
     assert json.loads((work / "story_review.json").read_text())["summary"]["needs_review"] == 3

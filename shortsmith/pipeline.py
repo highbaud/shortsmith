@@ -129,22 +129,11 @@ def run(video: Path, max_clips: int | None, from_step: int, enhance: bool,
         _wizard.run_wizard(config.REPO_ROOT)
 
     cfg = config.Config()
-    if engine:
-        cfg.enhance_engine = engine
-    if min_score is not None:
-        cfg.min_viral_score = min_score
-    if style:
-        cfg.style = style
-    if clip_engine:
-        cfg.clip_engine = clip_engine
-    if story_check is not None:
-        cfg.story_check = story_check
-    if cut_aware is not None:
-        cfg.reframe_cut_aware = cut_aware
-    if layout:
-        cfg.reframe_layout = layout
-    if layout_preset:
-        cfg.split_stack_preset = layout_preset
+    _apply_cli_overrides(
+        cfg, engine=engine, min_score=min_score, style=style, clip_engine=clip_engine,
+        story_check=story_check, cut_aware=cut_aware, layout=layout,
+        layout_preset=layout_preset,
+    )
 
     _validate_run_config(cfg, from_step, enhance, story_check)
     work_dir = config.make_work_dir(video)
@@ -172,6 +161,30 @@ def run(video: Path, max_clips: int | None, from_step: int, enhance: bool,
     log.info("DONE.")
     log.info("Try:  cd %s/short-01-* && npx %s preview",
              config.make_output_dir(video), config.HYPERFRAMES_SPEC)
+
+
+def _apply_cli_overrides(
+    cfg: config.Config, *, engine: str | None, min_score: int | None, style: str | None,
+    clip_engine: str | None, story_check: bool | None, cut_aware: bool | None,
+    layout: str | None, layout_preset: str | None,
+) -> None:
+    """Apply the command-line options the user gave on top of the env defaults."""
+    if engine:
+        cfg.enhance_engine = engine
+    if min_score is not None:
+        cfg.min_viral_score = min_score
+    if style:
+        cfg.style = style
+    if clip_engine:
+        cfg.clip_engine = clip_engine
+    if story_check is not None:
+        cfg.story_check = story_check
+    if cut_aware is not None:
+        cfg.reframe_cut_aware = cut_aware
+    if layout:
+        cfg.reframe_layout = layout
+    if layout_preset:
+        cfg.split_stack_preset = layout_preset
 
 
 def _validate_run_config(

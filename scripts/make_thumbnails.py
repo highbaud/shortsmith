@@ -22,12 +22,11 @@ from __future__ import annotations
 
 import argparse
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import AUTO_SHORTS_ROOT
 from shortsmith.rendering import project_inputs
 
@@ -38,7 +37,7 @@ W, H, FPS = 1080, 1920, 30
 
 
 def _run(cmd: list[str]) -> None:
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
 
 
 def _hook_time(proj: Path, dur: float) -> float:

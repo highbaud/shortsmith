@@ -10,16 +10,15 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from pathlib import Path
 
-from . import story_review
 from ._files import atomic_write
 from ._media import probe_duration
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, SOURCE_TIMEOUT_S, resolve_executable, run_command
 from .clean_clips import plan_cleaning
 from .config import Config
 from .records import ClipManifest, ClipSpec, Segment, TranscriptWord
+from .story_review import approval
 from .word_pauses import PAUSE_MIN_S
 
 log = logging.getLogger(__name__)
@@ -60,7 +59,7 @@ def cut_one(
     requested = clip["segments"]
     snapped = plan_segments(clip, words, cfg)
     review = clip.get("story_review")
-    if cfg.story_check and review is not None and not story_review.matches_approval(
+    if cfg.story_check and review is not None and not approval.matches_approval(
         review, words, snapped, plan_cleaning(words, snapped, cfg)["retained_segments"],
         cfg.seam_xfade_seconds,
     ):
@@ -73,7 +72,7 @@ def cut_one(
     seg_paths = _ffmpeg_cut_segments(source_video, snapped, raw_dir, rank)
     segment_durations = [probe_duration(path) for path in seg_paths]
     if cfg.story_check and review is not None and (
-        review.get("retained_speech_digest") != story_review.retained_speech_digest(
+        review.get("retained_speech_digest") != approval.retained_speech_digest(
             words, plan_cleaning(words, snapped, cfg,
                                  segment_durations=segment_durations)["retained_segments"]
         )
@@ -125,9 +124,9 @@ def plan_segments(clip: ClipSpec, words: list[TranscriptWord], cfg: Config) -> l
                     clip.get("rank", "unranked"))
         snapped = [[clip["start"], clip["end"]]]
     if cfg.story_check:
-        story_review.require_safe_boundaries(words, snapped)
+        approval.require_safe_boundaries(words, snapped)
     else:
-        story_review.require_valid_timing(words, snapped)
+        approval.require_valid_timing(words, snapped)
     return snapped
 
 
@@ -167,8 +166,6 @@ def _snap_boundary(
     if not words:
         return t
 
-    base = cfg.boundary_snap_window
-
     # The recording's speech edges are safe cuts too. Internal gaps cannot
     # preserve the first/last word when a requested boundary touches that word.
     if not prefer_after and t < float(words[0]["end"]):
@@ -178,25 +175,61 @@ def _snap_boundary(
     if len(words) == 1:
         return t
 
-    # Asymmetric windows when snapping the END of a clip.
-    if prefer_after:
-        fwd_window = base * 3.0   # ~1.8s forward to find a sentence end
-        bwd_window = base          # 0.6s backward only
-        fwd_wide = base * 5.0      # ~3s forward fallback for any breath
-        bwd_wide = base * 2.5      # ~1.5s backward fallback
-        fwd_widest = base * 8.0    # ~4.8s forward worst-case
-        bwd_widest = base * 5.0    # 3s backward worst-case
-    else:
-        fwd_window = bwd_window = base
-        fwd_wide = bwd_wide = base * 2.5
-        fwd_widest = bwd_widest = base * 5.0
+    candidates = _gap_candidates(t, words, cfg, prefer_after=prefer_after)
+    if not candidates:
+        # Absolute last resort: closest word boundary anywhere. Better to
+        # extend the clip by several seconds than land inside a word.
+        return _closest_gap(t, words)
+    candidates.sort(key=lambda c: (c[0], c[1]))
+    return candidates[0][2]
 
+
+_SnapWindows = tuple[float, float, float]
+
+
+def _snap_windows(base: float, *, prefer_after: bool) -> tuple[_SnapWindows, _SnapWindows]:
+    """Return the (forward, backward) search windows for tiers 0-1, 2-3, 4-5."""
+    if prefer_after:
+        # Asymmetric windows when snapping the END of a clip: ~1.8s forward
+        # to find a sentence end, 0.6s backward only, wider fallbacks after.
+        return (base * 3.0, base * 5.0, base * 8.0), (base, base * 2.5, base * 5.0)
+    same = (base, base * 2.5, base * 5.0)
+    return same, same
+
+
+def _gap_tier(
+    prev: TranscriptWord, gap: float, dist: float, windows: _SnapWindows, cfg: Config,
+) -> int | None:
+    """Rank one word gap (0 best), or None when it is outside every window."""
+    w0, w1, w2 = windows
+    prev_text = (prev.get("text") or prev.get("word") or "").strip()
+    ends_with_punct = any(prev_text.endswith(p) for p in PUNCTUATION_END)
+
+    if ends_with_punct and gap >= cfg.boundary_min_silence and dist <= w0:
+        return 0
+    if gap >= cfg.boundary_breath_silence and dist <= w0:
+        return 1
+    if dist <= w1:
+        return 2 if gap >= PAUSE_MIN_S else 3
+    if dist <= w2:
+        return 4 if gap >= PAUSE_MIN_S else 5
+    return None
+
+
+def _gap_candidates(
+    t: float,
+    words: list[TranscriptWord],
+    cfg: Config,
+    *,
+    prefer_after: bool,
+) -> list[tuple[int, float, float]]:
+    """Return (tier, sort_key, boundary) for each usable gap near `t`."""
+    fwd_windows, bwd_windows = _snap_windows(cfg.boundary_snap_window, prefer_after=prefer_after)
     candidates: list[tuple[int, float, float]] = []
     for i in range(len(words) - 1):
         prev = words[i]
-        nxt = words[i + 1]
         prev_end = float(prev["end"])
-        next_start = float(nxt["start"])
+        next_start = float(words[i + 1]["start"])
         gap = next_start - prev_end
         if gap < 0:
             continue
@@ -205,55 +238,35 @@ def _snap_boundary(
         delta = boundary - t
         dist = abs(delta)
         is_forward = delta >= 0
-
-        # Pick the right window for this candidate's direction.
-        if is_forward:
-            w0, w1, w2 = fwd_window, fwd_wide, fwd_widest
-        else:
-            w0, w1, w2 = bwd_window, bwd_wide, bwd_widest
-
-        prev_text = (prev.get("text") or prev.get("word") or "").strip()
-        ends_with_punct = any(prev_text.endswith(p) for p in PUNCTUATION_END)
-
-        if ends_with_punct and gap >= cfg.boundary_min_silence and dist <= w0:
-            tier = 0
-        elif gap >= cfg.boundary_breath_silence and dist <= w0:
-            tier = 1
-        elif dist <= w1:
-            tier = 2 if gap >= PAUSE_MIN_S else 3
-        elif dist <= w2:
-            tier = 4 if gap >= PAUSE_MIN_S else 5
-        else:
+        tier = _gap_tier(prev, gap, dist, fwd_windows if is_forward else bwd_windows, cfg)
+        if tier is None:
             continue
 
         # Directional bias when prefer_after: forward candidates rank as if
         # they were 30% closer, backward 30% further. Sentence-end forward
         # always beats word-gap backward.
-        if prefer_after and is_forward:
-            sort_key = dist * 0.7
-        elif prefer_after and not is_forward:
-            sort_key = dist * 1.3
-        else:
+        if not prefer_after:
             sort_key = dist
-
+        elif is_forward:
+            sort_key = dist * 0.7
+        else:
+            sort_key = dist * 1.3
         candidates.append((tier, sort_key, boundary))
+    return candidates
 
-    if not candidates:
-        # Absolute last resort: closest word boundary anywhere. Better to
-        # extend the clip by several seconds than land inside a word.
-        gaps = []
-        for i in range(len(words) - 1):
-            prev_end = float(words[i]["end"])
-            next_start = float(words[i + 1]["start"])
-            if next_start >= prev_end:
-                gaps.append((abs((prev_end + next_start) / 2.0 - t), (prev_end + next_start) / 2.0))
-        if gaps:
-            gaps.sort(key=lambda g: g[0])
-            return gaps[0][1]
-        return None
 
-    candidates.sort(key=lambda c: (c[0], c[1]))
-    return candidates[0][2]
+def _closest_gap(t: float, words: list[TranscriptWord]) -> float | None:
+    """Return the non-overlapping word gap midpoint closest to `t`, if any."""
+    gaps = []
+    for i in range(len(words) - 1):
+        prev_end = float(words[i]["end"])
+        next_start = float(words[i + 1]["start"])
+        if next_start >= prev_end:
+            gaps.append((abs((prev_end + next_start) / 2.0 - t), (prev_end + next_start) / 2.0))
+    if gaps:
+        gaps.sort(key=lambda g: g[0])
+        return gaps[0][1]
+    return None
 
 
 def _ffmpeg_cut_segments(
@@ -283,7 +296,7 @@ def _ffmpeg_cut_segments(
             str(out),
         ]
         log.debug("ffmpeg cut: %s -> %s (%.2f-%.2fs)", source.name, out.name, start, end)
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=SOURCE_TIMEOUT_S, check=True, capture_output=True)
         seg_paths.append(out)
     return seg_paths
 
@@ -305,7 +318,7 @@ def _ffmpeg_concat_with_xfade(
             "-movflags", "+faststart",
             str(out_path),
         ]
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return
 
     # Build complex xfade filter chain.
@@ -357,4 +370,4 @@ def _ffmpeg_concat_with_xfade(
         "-movflags", "+faststart",
         str(out_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)

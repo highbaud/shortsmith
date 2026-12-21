@@ -17,7 +17,13 @@ from scripts import (
     reprocess_all,
 )
 from shortsmith.config import Config
-from shortsmith.rendering import broll_assets, finalize, project_selection, render_stamp
+from shortsmith.rendering import (
+    broll_assets,
+    finalize,
+    finalize_exports,
+    project_selection,
+    render_stamp,
+)
 from shortsmith.rendering.hyperframes import FONT_MARKER
 
 
@@ -34,10 +40,10 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     finals = renders / "_all"
     finals.mkdir()
     monkeypatch.setenv("SHORTSMITH_BROLL_SOURCES", "")
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", auto)
-    monkeypatch.setattr(finalize, "WORK_ROOT", work)
-    monkeypatch.setattr(finalize, "KIT_RENDERS", renders)
-    monkeypatch.setattr(finalize, "ALL_DIR", finals)
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", auto)
+    monkeypatch.setattr(finalize_exports, "WORK_ROOT", work)
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", renders)
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", finals)
     return {"source": source, "wd": wd, "work": work, "auto": auto,
             "finals": finals, "renders": renders, "tmp": tmp_path}
 
@@ -71,8 +77,8 @@ def test_canonical_picks_override_stale_sidecar_and_old_folders(library: dict) -
     _project(library, "short-02-held")
     _picks(library, [{"rank": 1, "slug": "current"}],
            sidecar=[{"rank": 1, "slug": "old"}, {"rank": 2, "slug": "held"}])
-    assert list(finalize.scoped_projects(None)) == [(library["source"], active)]
-    assert finalize.find_current_finalization_render("source", 1)[0] == active
+    assert list(finalize_exports.scoped_projects(None)) == [(library["source"], active)]
+    assert finalize_exports.find_current_finalization_render("source", 1)[0] == active
 
 
 def test_legacy_projects_still_work_without_pick_files(library: dict) -> None:
@@ -80,7 +86,7 @@ def test_legacy_projects_still_work_without_pick_files(library: dict) -> None:
     orphan_export = library["finals"] / "source__short-02-old-library-file.mp4"
     orphan_export.write_bytes(b"legacy export without pick metadata")
     assert project_selection.select_projects(library["source"], library["work"]) == [legacy]
-    assert list(finalize.scoped_projects(None)) == [(library["source"], legacy)]
+    assert list(finalize_exports.scoped_projects(None)) == [(library["source"], legacy)]
     assert orphan_export.exists()
 
 

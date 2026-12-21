@@ -6,10 +6,9 @@ decoding a Windows console needs, in a single place.
 """
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 
 
 def probe_duration(path: Path) -> float:
@@ -19,9 +18,9 @@ def probe_duration(path: Path) -> float:
     when it prints something that is not a number, so a missing or truncated
     file surfaces instead of turning into a plausible-looking zero.
     """
-    out = subprocess.run(
+    out = run_command(
         [resolve_executable("ffprobe"), "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        check=True, capture_output=True, text=True, encoding="utf-8",
+        timeout=CLIP_TIMEOUT_S, check=True, capture_output=True, text=True, encoding="utf-8",
     )
     return float(out.stdout.strip())

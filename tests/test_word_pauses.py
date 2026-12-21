@@ -116,3 +116,17 @@ def test_sound_after_an_inner_pause_goes_to_the_next_word():
     fixed = word_pauses.repair_words(words, db, FLOOR)
     assert (fixed[0]["start"], fixed[0]["end"]) == pytest.approx((0.0, 0.5))
     assert (fixed[1]["start"], fixed[1]["end"]) == pytest.approx((1.0, 1.3))
+
+
+def test_split_word_keeps_both_parts_without_a_touching_neighbor():
+    # "b" has a short sound, a pause, then its louder part, but "a" ends 0.2 s
+    # earlier, so nothing can take the short part.
+    db = _levels(2.0, [(0.0, 0.2), (0.4, 0.5), (1.0, 1.3)])
+    words = [_w("a", 0.0, 0.2), _w("b", 0.4, 1.3)]
+    assert word_pauses.repair_words(words, db, FLOOR) == words
+
+
+def test_word_with_two_pauses_keeps_all_its_sound():
+    db = _levels(2.0, [(0.0, 0.2), (0.5, 0.7), (1.0, 1.5)])
+    words = [_w("long", 0.0, 1.5)]
+    assert word_pauses.repair_words(words, db, FLOOR) == words

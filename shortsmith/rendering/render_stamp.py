@@ -21,7 +21,8 @@ STAMP_NAME = "final_remotion.stamp.json"
 STAMP_VERSION = 1
 
 CODE_GLOBS = (
-    "shortsmith/rendering/*.py",
+    # Recursive, so render code that moves into a subpackage stays fingerprinted.
+    "shortsmith/rendering/**/*.py",
     "scripts/capture_source.mjs",
     "shortsmith/vfx.py",
     "shortsmith/layouts.py",

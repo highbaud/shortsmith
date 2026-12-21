@@ -113,7 +113,7 @@ Falls back to in-process faster-whisper re-transcribe if WhisperX is unavailable
 
 ### Step 7: Reframe 9:16
 
-`shortsmith/reframe.py`. **YuNet face detection** every 3rd frame (10 detections/sec at 30 fps). Each detection passes through five filters:
+`shortsmith/reframe/` (static crop in `static.py`, filters and geometry in `_faces.py`). **YuNet face detection** every 3rd frame (10 detections/sec at 30 fps). Each detection passes through five filters:
 
 1. **Confidence ≥ 0.7** (drops weak misfires).
 2. **Resolution-aware absolute height floor** (8% of source height — catches logos / avatars on 4K).
@@ -184,7 +184,7 @@ from `shortsmith.config.REPO_ROOT`.
 
 **B-roll selection.** `shortsmith/rendering/gen_broll.py` reads the clip's words.json, identifies named brands (`shortsmith/rendering/brand_logos.py`: title-verified Simple Icons → Wikidata P154 → vectorlogo.zone) and persons (`shortsmith/rendering/person_photos.py`: name → verified Wikidata entity → photos bound to that entity), times them to the spoken word, and writes `broll.auto.json`. Both resolvers share `shortsmith/rendering/wikidata.py` and drop the slide rather than show an unverified asset.
 
-**Render** — `shortsmith/rendering/render_remotion.py` invokes the Remotion project at `remotion/` (React + Remotion 4.0). Loads the Hyperframes `final.mp4` as a base layer, overlays word-by-word captions tied to `assets/words.json` timings, and inserts b-roll picks at their `broll.auto.json` timestamps. Output: `<project>/renders/final_remotion.mp4`.
+**Render** — `shortsmith/rendering/render_remotion/` invokes the Remotion project at `remotion/` (React + Remotion 4.0). Loads the Hyperframes `final.mp4` as a base layer, overlays word-by-word captions tied to `assets/words.json` timings, and inserts b-roll picks at their `broll.auto.json` timestamps. Output: `<project>/renders/final_remotion.mp4`.
 
 ### Step 11: SFX overlay
 
@@ -208,7 +208,9 @@ Non-destructive: writes `final_sfx.mp4` next to the input. Re-runnable.
 ### Consolidate
 
 `shortsmith/rendering/finalize.py` is the authoritative orchestrator.
-`scripts/finalize.py` remains its command launcher. Three phases:
+`scripts/finalize.py` remains its command launcher.
+`shortsmith/rendering/finalize_exports.py` owns the finalize folders, picks the
+current shorts and their best render, and holds exports that are no longer current. Three phases:
 
 - **Phase 0 (Remotion)**: for every short with a Hyperframes base render, regenerate `broll.auto.json` and produce `final_remotion.mp4`. Skips up-to-date and ungrounded shorts.
 - **Phase 1 (SFX)**: for every short with `clips.json` + `cut_manifests.json`, locate the SFX base (`final_remotion.mp4` if present, else newest `final.mp4`), mix SFX → `final_sfx.mp4`.

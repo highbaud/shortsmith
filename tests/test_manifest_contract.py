@@ -9,7 +9,7 @@ import pytest
 from shortsmith.clean_clips import plan_cleaning
 from shortsmith.config import Config
 from shortsmith.records import CleaningPlan, ClipManifest, ClipSpec, TranscriptWord, current_media
-from shortsmith.story_review import build_review_input
+from shortsmith.story_review.prompt import build_review_input
 
 
 def test_saved_manifest_resumes_planning_without_dropping_extra_data() -> None:

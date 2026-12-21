@@ -56,7 +56,13 @@ def _public_url(url: str) -> tuple[urllib.parse.SplitResult, str, int, str]:
         raise ValueError("Source URL must use public HTTP or HTTPS")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("Source URL must not contain user credentials")
-    host = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    host = _public_host(parsed.hostname)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return parsed, host, port, urllib.parse.urlunsplit(parsed._replace(fragment=""))
+
+
+def _public_host(hostname: str) -> str:
+    host = hostname.rstrip(".").encode("idna").decode("ascii").lower()
     if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         raise ValueError("Source URL host is not public")
     try:
@@ -65,8 +71,7 @@ def _public_url(url: str) -> tuple[urllib.parse.SplitResult, str, int, str]:
         literal = None
     if literal is not None:
         _check_public_address(literal)
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    return parsed, host, port, urllib.parse.urlunsplit(parsed._replace(fragment=""))
+    return host
 
 
 def _check_public_address(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
@@ -172,6 +177,21 @@ def fetch_public(url: str) -> tuple[bytes, str, str]:
     raise ValueError("Public source exceeded the standard HTTP redirect limit")
 
 
+_JPEG_SOF_MARKERS = frozenset(
+    {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+)
+
+_RASTER_SIGNATURES = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+    b"II*\x00",
+    b"MM\x00*",
+)
+
+
 def _raster_dimensions(data: bytes) -> tuple[int, int]:
     """Read raster dimensions without allocating decoded pixels."""
     try:
@@ -179,105 +199,110 @@ def _raster_dimensions(data: bytes) -> tuple[int, int]:
             return struct.unpack_from(">II", data, 16)
         if data.startswith((b"GIF87a", b"GIF89a")):
             return struct.unpack_from("<HH", data, 6)
+        # The remaining signatures are mutually exclusive prefixes.
+        size: tuple[int, int] | None = None
         if data.startswith(b"BM"):
-            dib_size = struct.unpack_from("<I", data, 14)[0]
-            if dib_size == 12:
-                return struct.unpack_from("<HH", data, 18)
-            if dib_size >= 40:
-                width, height = struct.unpack_from("<ii", data, 18)
-                return width, abs(height)
-        if data.startswith(b"\xff\xd8\xff"):
-            offset = 2
-            while offset < len(data):
-                if data[offset] != 0xFF:
-                    break
-                while offset < len(data) and data[offset] == 0xFF:
-                    offset += 1
-                marker = data[offset]
-                offset += 1
-                if marker in {0xD8, 0x01} or 0xD0 <= marker <= 0xD7:
-                    continue
-                if marker in {0xD9, 0xDA}:
-                    break
-                length = struct.unpack_from(">H", data, offset)[0]
-                if length < 2 or offset + length > len(data):
-                    break
-                if marker in {
-                    0xC0,
-                    0xC1,
-                    0xC2,
-                    0xC3,
-                    0xC5,
-                    0xC6,
-                    0xC7,
-                    0xC9,
-                    0xCA,
-                    0xCB,
-                    0xCD,
-                    0xCE,
-                    0xCF,
-                }:
-                    height, width = struct.unpack_from(">HH", data, offset + 3)
-                    return width, height
-                offset += length
-        if data.startswith((b"II*\x00", b"MM\x00*")):
-            endian = "<" if data[:2] == b"II" else ">"
-            offset = struct.unpack_from(endian + "I", data, 4)[0]
-            count = struct.unpack_from(endian + "H", data, offset)[0]
-            dimensions = {}
-            for index in range(count):
-                entry = offset + 2 + index * 12
-                tag, kind, size = struct.unpack_from(endian + "HHI", data, entry)
-                if tag in {256, 257} and size == 1 and kind in {3, 4}:
-                    if tag in dimensions:
-                        raise ValueError("Source image has duplicate raster dimensions")
-                    dimensions[tag] = struct.unpack_from(
-                        endian + ("H" if kind == 3 else "I"),
-                        data,
-                        entry + 8,
-                    )[0]
-            if len(dimensions) == 2:
-                return dimensions[256], dimensions[257]
-        if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-            kind = data[12:16]
-            if kind == b"VP8X" and len(data) >= 30:
-                return (
-                    1 + int.from_bytes(data[24:27], "little"),
-                    1 + int.from_bytes(data[27:30], "little"),
-                )
-            if kind == b"VP8 " and data[23:26] == b"\x9d\x01\x2a":
-                width, height = struct.unpack_from("<HH", data, 26)
-                return width & 0x3FFF, height & 0x3FFF
-            if kind == b"VP8L" and data[20:21] == b"\x2f":
-                bits = struct.unpack_from("<I", data, 21)[0]
-                return 1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)
+            size = _bmp_dimensions(data)
+        elif data.startswith(b"\xff\xd8\xff"):
+            size = _jpeg_dimensions(data)
+        elif data.startswith((b"II*\x00", b"MM\x00*")):
+            size = _tiff_dimensions(data)
+        elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            size = _webp_dimensions(data)
+        if size is not None:
+            return size
     except (IndexError, struct.error):
         pass
     raise ValueError("Source image has invalid or unsupported raster dimensions")
+
+
+def _bmp_dimensions(data: bytes) -> tuple[int, int] | None:
+    dib_size = struct.unpack_from("<I", data, 14)[0]
+    if dib_size == 12:
+        return struct.unpack_from("<HH", data, 18)
+    if dib_size >= 40:
+        width, height = struct.unpack_from("<ii", data, 18)
+        return width, abs(height)
+    return None
+
+
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    offset = 2
+    while offset < len(data):
+        if data[offset] != 0xFF:
+            return None
+        while offset < len(data) and data[offset] == 0xFF:
+            offset += 1
+        marker = data[offset]
+        offset += 1
+        if marker in {0xD8, 0x01} or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker in {0xD9, 0xDA}:
+            return None
+        length = struct.unpack_from(">H", data, offset)[0]
+        if length < 2 or offset + length > len(data):
+            return None
+        if marker in _JPEG_SOF_MARKERS:
+            height, width = struct.unpack_from(">HH", data, offset + 3)
+            return width, height
+        offset += length
+    return None
+
+
+def _tiff_dimensions(data: bytes) -> tuple[int, int] | None:
+    endian = "<" if data[:2] == b"II" else ">"
+    offset = struct.unpack_from(endian + "I", data, 4)[0]
+    count = struct.unpack_from(endian + "H", data, offset)[0]
+    dimensions = {}
+    for index in range(count):
+        entry = offset + 2 + index * 12
+        tag, kind, size = struct.unpack_from(endian + "HHI", data, entry)
+        if tag in {256, 257} and size == 1 and kind in {3, 4}:
+            if tag in dimensions:
+                raise ValueError("Source image has duplicate raster dimensions")
+            dimensions[tag] = struct.unpack_from(
+                endian + ("H" if kind == 3 else "I"),
+                data,
+                entry + 8,
+            )[0]
+    if len(dimensions) == 2:
+        return dimensions[256], dimensions[257]
+    return None
+
+
+def _webp_dimensions(data: bytes) -> tuple[int, int] | None:
+    kind = data[12:16]
+    if kind == b"VP8X" and len(data) >= 30:
+        return (
+            1 + int.from_bytes(data[24:27], "little"),
+            1 + int.from_bytes(data[27:30], "little"),
+        )
+    if kind == b"VP8 " and data[23:26] == b"\x9d\x01\x2a":
+        width, height = struct.unpack_from("<HH", data, 26)
+        return width & 0x3FFF, height & 0x3FFF
+    if kind == b"VP8L" and data[20:21] == b"\x2f":
+        bits = struct.unpack_from("<I", data, 21)[0]
+        return 1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)
+    return None
+
+
+def _check_raster_header(data: bytes) -> None:
+    is_webp = data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    if not data.startswith(_RASTER_SIGNATURES) and not is_webp:
+        raise ValueError("Source image is not a supported raster image")
+    if data.startswith(_RASTER_SIGNATURES[0]) and (len(data) < 57 or b"IEND" not in data):
+        # 57 bytes is PNG's signature plus required IHDR, IDAT, and IEND overhead.
+        raise ValueError("Source PNG is truncated")
+    width, height = _raster_dimensions(data)
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise ValueError("Source image exceeds the pixel limit")
 
 
 def _decode_raster(data: bytes) -> MatLike:
     import cv2
     import numpy as np
 
-    signatures = (
-        b"\x89PNG\r\n\x1a\n",
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
-        b"BM",
-        b"II*\x00",
-        b"MM\x00*",
-    )
-    is_webp = data.startswith(b"RIFF") and data[8:12] == b"WEBP"
-    if not data.startswith(signatures) and not is_webp:
-        raise ValueError("Source image is not a supported raster image")
-    if data.startswith(signatures[0]) and (len(data) < 57 or b"IEND" not in data):
-        # 57 bytes is PNG's signature plus required IHDR, IDAT, and IEND overhead.
-        raise ValueError("Source PNG is truncated")
-    width, height = _raster_dimensions(data)
-    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
-        raise ValueError("Source image exceeds the pixel limit")
+    _check_raster_header(data)
     try:
         image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
     except cv2.error as error:

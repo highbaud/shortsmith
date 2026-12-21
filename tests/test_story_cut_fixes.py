@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from shortsmith import captions, clean_clips, cut_clips, find_clips, story_review
+from shortsmith import captions, clean_clips, cut_clips, find_clips
 from shortsmith.config import Config
+from shortsmith.story_review import prompt, validation
 
 
 def words(text):
@@ -99,10 +100,10 @@ def continuous_words():
 def test_partial_boundary_speech_cannot_be_omitted_evidence():
     source = continuous_words()
     clip = {"segments": [[.8, 2.2]]}
-    payload = json.loads(story_review.build_review_input([clip], source))
+    payload = json.loads(prompt.build_review_input([clip], source))
     segment = payload["clips"][0]["segments"][0]
     assert segment["partial_boundary_words"] == [{"text": "cannot", "start": .5, "end": 1.2}]
-    report = story_review.validate_reviews([{
+    report = validation.validate_reviews([{
         "clip_id": 0, "decision": "reject", "reason": "The negation was omitted.",
         "issues": [{"type": "changed_meaning", "explanation": "Negation changes meaning.",
                     "segment_id": 0, "selected_quote": "allow this.",

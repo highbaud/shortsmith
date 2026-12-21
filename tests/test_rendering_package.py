@@ -14,6 +14,7 @@ from shortsmith.rendering import (
     add_sfx,
     broll_assets,
     finalize,
+    finalize_exports,
     gen_broll,
     project_inputs,
     render_remotion,
@@ -39,7 +40,7 @@ def test_stable_commands_only_expose_the_canonical_main(module: str, implementat
 
 @pytest.mark.parametrize("module", [
     "render_stamp", "source_broll", "brand_logos", "person_photos", "wikidata",
-    "source_capture", "source_discovery", "project_selection",
+    "source_capture", "source_discovery", "project_selection", "finalize_exports",
 ])
 def test_library_helpers_have_no_command_compatibility_file(module: str) -> None:
     assert not (REPO_ROOT / "scripts" / (module + ".py")).exists()
@@ -56,8 +57,8 @@ def test_resources_keep_their_existing_repo_locations() -> None:
     assert render_stamp.SHORTSMITH_ROOT == REPO_ROOT
     assert source_capture._ROOT == REPO_ROOT
     assert finalize.SHORTSMITH_ROOT == add_sfx.SHORTSMITH_ROOT == REPO_ROOT
-    assert finalize.WORK_ROOT == add_sfx.WORK_ROOT == REPO_ROOT / "work"
-    assert finalize.KIT_RENDERS == add_sfx.KIT_RENDERS == config.KIT_ROOT / "renders"
+    assert finalize_exports.WORK_ROOT == add_sfx.WORK_ROOT == REPO_ROOT / "work"
+    assert finalize_exports.KIT_RENDERS == add_sfx.KIT_RENDERS == config.KIT_ROOT / "renders"
     assert (REPO_ROOT / "scripts" / "capture_source.mjs").is_file()
 
 
@@ -103,11 +104,19 @@ def test_finalization_help_exits_before_accessing_work_files(
 
 
 @pytest.mark.parametrize("module", [
-    "project_inputs", "gen_broll", "broll_assets", "mentions", "render_remotion",
+    "project_inputs", "gen_broll", "broll_assets", "mentions",
     "source_broll", "source_evidence", "source_resolution", "source_capture", "source_discovery",
 ])
 def test_library_changes_are_part_of_the_render_fingerprint(module: str) -> None:
     assert REPO_ROOT / "shortsmith" / "rendering" / (module + ".py") in render_stamp.code_files()
+
+
+def test_render_remotion_package_is_part_of_the_render_fingerprint() -> None:
+    package = sorted((REPO_ROOT / "shortsmith" / "rendering" / "render_remotion").glob("*.py"))
+    files = render_stamp.code_files()
+
+    assert package
+    assert all(path in files for path in package)
 
 
 def test_render_fingerprint_hashes_library_and_browser_code_without_launchers() -> None:

@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import AUTO_SHORTS_ROOT
 
 KIT_RENDERS = AUTO_SHORTS_ROOT.parent.parent / "renders"
@@ -37,11 +36,11 @@ TARGET_DIMS = (1080, 1920)
 def _probe(p: Path) -> tuple[bool, int, int, float]:
     """(has_audio, width, height, duration)."""
     try:
-        out = subprocess.run(
+        out = run_command(
             [resolve_executable("ffprobe"), "-v", "error", "-show_entries",
              "stream=codec_type,width,height:format=duration",
              "-of", "json", str(p)],
-            check=True, capture_output=True, text=True, encoding="utf-8")
+            timeout=CLIP_TIMEOUT_S, check=True, capture_output=True, text=True, encoding="utf-8")
         info = json.loads(out.stdout)
         streams = info.get("streams", [])
         has_audio = any(s.get("codec_type") == "audio" for s in streams)
@@ -50,6 +49,52 @@ def _probe(p: Path) -> tuple[bool, int, int, float]:
         return has_audio, int(vid.get("width", 0) or 0), int(vid.get("height", 0) or 0), dur
     except Exception:
         return False, 0, 0, 0.0
+
+
+def _media_issues(mp4: Path) -> list[str]:
+    if mp4.stat().st_size == 0:
+        return ["zero-byte mp4"]
+    issues: list[str] = []
+    has_audio, w, h, dur = _probe(mp4)
+    if not has_audio:
+        issues.append("no audio stream")
+    if (w, h) != TARGET_DIMS:
+        issues.append(f"dims {w}x{h} != 1080x1920")
+    if dur < MIN_SECONDS:
+        issues.append(f"duration {dur:.1f}s < {MIN_SECONDS}s")
+    return issues
+
+
+def _metadata_issue(meta: Path) -> tuple[list[str], list[str]]:
+    """Return (hard, warn) issues for the `<base>.json` sidecar."""
+    if not meta.exists():
+        return [], ["missing metadata .json"]
+    try:
+        m = json.loads(meta.read_text(encoding="utf-8"))
+        if not (m.get("title") and m.get("description")):
+            return [], ["metadata missing title/description"]
+    except Exception:
+        return ["metadata .json invalid"], []
+    return [], []
+
+
+def _check_deliverable(mp4: Path) -> tuple[list[str], list[str]]:
+    """Return (hard, warn) issues for one deliverable."""
+    base = mp4.stem
+    issues_hard = _media_issues(mp4)
+    issues_warn: list[str] = []
+
+    cap = ALL_DIR / f"{base}.txt"
+    if not cap.exists() or not cap.read_text(encoding="utf-8").strip():
+        issues_hard.append("missing/empty caption .txt")
+
+    meta_hard, meta_warn = _metadata_issue(ALL_DIR / f"{base}.json")
+    issues_hard += meta_hard
+    issues_warn += meta_warn
+
+    if not (ALL_DIR / f"{base}.jpg").exists():
+        issues_warn.append("missing thumbnail .jpg")
+    return issues_hard, issues_warn
 
 
 def main() -> int:
@@ -72,38 +117,7 @@ def main() -> int:
     hard = warn = ok = 0
     for mp4 in mp4s:
         base = mp4.stem
-        issues_hard: list[str] = []
-        issues_warn: list[str] = []
-
-        if mp4.stat().st_size == 0:
-            issues_hard.append("zero-byte mp4")
-        else:
-            has_audio, w, h, dur = _probe(mp4)
-            if not has_audio:
-                issues_hard.append("no audio stream")
-            if (w, h) != TARGET_DIMS:
-                issues_hard.append(f"dims {w}x{h} != 1080x1920")
-            if dur < MIN_SECONDS:
-                issues_hard.append(f"duration {dur:.1f}s < {MIN_SECONDS}s")
-
-        cap = ALL_DIR / f"{base}.txt"
-        if not cap.exists() or not cap.read_text(encoding="utf-8").strip():
-            issues_hard.append("missing/empty caption .txt")
-
-        meta = ALL_DIR / f"{base}.json"
-        if not meta.exists():
-            issues_warn.append("missing metadata .json")
-        else:
-            try:
-                m = json.loads(meta.read_text(encoding="utf-8"))
-                if not (m.get("title") and m.get("description")):
-                    issues_warn.append("metadata missing title/description")
-            except Exception:
-                issues_hard.append("metadata .json invalid")
-
-        if not (ALL_DIR / f"{base}.jpg").exists():
-            issues_warn.append("missing thumbnail .jpg")
-
+        issues_hard, issues_warn = _check_deliverable(mp4)
         if issues_hard:
             hard += 1
             print(f"FAIL  {base}: {'; '.join(issues_hard + issues_warn)}")

@@ -156,19 +156,33 @@ def _score(metrics: dict) -> float:
     )
 
 
+def _iso_to_date(s: str):
+    from datetime import date as _date
+
+    try:
+        y, mo, dd = (int(x) for x in s.split("-"))
+        return _date(y, mo, dd)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _nearest_entry(ad, ledger_dates: list, date_tol_days: int) -> dict | None:
+    """Ledger entry whose date is closest to `ad`, within tolerance (first wins ties)."""
+    best = None
+    best_gap = date_tol_days + 1
+    for e, ed in ledger_dates:
+        if ed is None:
+            continue
+        gap = abs((ed - ad).days)
+        if gap <= date_tol_days and gap < best_gap:
+            best, best_gap = e, gap
+    return best
+
+
 def match_and_score(ledger: list[dict], analytics: list[dict],
                     date_tol_days: int = 1) -> list[dict]:
     """Attach analytics rows to ledger entries by nearest same-window date,
     aggregate across networks, and score each topic."""
-    from datetime import date as _date
-
-    def d(s: str):
-        try:
-            y, mo, dd = (int(x) for x in s.split("-"))
-            return _date(y, mo, dd)
-        except (ValueError, AttributeError):
-            return None
-
     per_slug: dict[str, dict] = {}
     for e in ledger:
         per_slug.setdefault(e["slug"], {
@@ -178,20 +192,12 @@ def match_and_score(ledger: list[dict], analytics: list[dict],
         if e["date"]:
             per_slug[e["slug"]]["dates"].add(e["date"])
 
-    ledger_dates = [(e, d(e["date"])) for e in ledger if e["date"]]
+    ledger_dates = [(e, _iso_to_date(e["date"])) for e in ledger if e["date"]]
     for a in analytics:
-        ad = d(a["date"])
+        ad = _iso_to_date(a["date"])
         if ad is None:
             continue
-        # nearest ledger entry within tolerance
-        best = None
-        best_gap = date_tol_days + 1
-        for e, ed in ledger_dates:
-            if ed is None:
-                continue
-            gap = abs((ed - ad).days)
-            if gap <= date_tol_days and gap < best_gap:
-                best, best_gap = e, gap
+        best = _nearest_entry(ad, ledger_dates, date_tol_days)
         if best is None:
             continue
         agg = per_slug[best["slug"]]

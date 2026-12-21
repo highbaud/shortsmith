@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from shortsmith import config
+from shortsmith._process import SOURCE_TIMEOUT_S
 from shortsmith.rendering import render_remotion
 from shortsmith.rendering.hyperframes import FONT_MARKER, render_project
 
@@ -69,6 +70,7 @@ def test_render_preserves_literal_project_path_and_exit_status(
     assert options["capture_output"] is True
     assert options["text"] is True
     assert options["encoding"] == "utf-8"
+    assert options["timeout"] == SOURCE_TIMEOUT_S
 
 
 def test_windows_command_uses_node_from_path_when_npm_has_no_node(
@@ -174,6 +176,7 @@ def test_remotion_passes_literal_paths_and_opens_only_when_requested(
     assert command[-1] == f"--public-dir={remotion_project}"
     assert options.get("shell", False) is False
     assert options["check"] is True
+    assert options["timeout"] == SOURCE_TIMEOUT_S
     assert options["cwd"] == render_remotion.REMOTION_DIR
     props = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--props=")))
     assert not props.exists()
@@ -248,3 +251,25 @@ def test_remotion_input_error_leaves_no_staged_base(
             broll_arg=None, output="result.mp4", style="minimal", open_after=False,
         )
     assert list((remotion_project / "renders").glob("_base*")) == []
+
+
+def test_remotion_timeout_cleans_props_and_does_not_open(
+    remotion_project: Path, npm_install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = []
+
+    def run(command: list[str], **options) -> subprocess.CompletedProcess:
+        if Path(command[0]).stem.lower() == "ffprobe":
+            return subprocess.CompletedProcess(command, 0, stdout="5.0\n")
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(render_remotion.os, "startfile", opened.append, raising=False)
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        render_remotion.render(
+            remotion_project, captions=False, platform="generic", base_mode="hyperframes",
+            broll_arg=None, output="result.mp4", style="minimal", open_after=True,
+        )
+    assert exc.value.returncode == 124
+    assert opened == []
+    assert list(remotion_project.parent.glob("*.json")) == []

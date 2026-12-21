@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 from .config import Config
 from .records import ClipSpec, TranscriptWord
-from .sfx import is_bigstat_callout, semantic_word_cues
+from .sfx import is_bigstat_callout, semantic_cues_enabled, semantic_word_cues
 
 log = logging.getLogger(__name__)
 
@@ -64,55 +64,57 @@ class VFXEvent:
         }
 
 
+def _effect_events(cfg: Config, intensity: float, t: float, slot: str,
+                   clip_duration: float) -> list[VFXEvent]:
+    """One event per effect bound to `slot`; none when `t` is outside the clip."""
+    if t < 0.0 or t > clip_duration:
+        return []
+    effects = (cfg.vfx_triggers or {}).get(slot, []) or []
+    color = (cfg.vfx_colors or {}).get(slot, "#ffffff")
+    return [
+        VFXEvent(t=t, effect=fx, color=color, intensity=intensity,
+                 duration_ms=DEFAULT_DURATIONS_MS[fx])
+        for fx in effects
+        if fx in DEFAULT_DURATIONS_MS  # unknown effect name — skip silently
+    ]
+
+
+def _bigstat_times(clip: ClipSpec, clip_duration: float) -> list[float]:
+    """Entrance times of the clip's bigstat callouts, clamped into the clip."""
+    times: list[float] = []
+    for co in clip.get("callouts") or []:
+        try:
+            ls = float(co["local_start"])
+            if not math.isfinite(ls):
+                raise ValueError("callout timing must be finite")
+        except (KeyError, ValueError, TypeError) as exc:
+            log.warning("Skipping VFX callout with invalid timing: %s", exc)
+            continue
+        if is_bigstat_callout(co):
+            times.append(max(0.0, min(ls, clip_duration)))
+    return times
+
+
 def plan_vfx_events(clip: ClipSpec, words: Sequence[TranscriptWord], cfg: Config,
                     clip_duration: float) -> list[VFXEvent]:
     """Return the ordered visual cues for one clip without file access."""
     if not cfg.vfx_enabled:
         return []
 
-    triggers = cfg.vfx_triggers or {}
-    colors = cfg.vfx_colors or {}
     intensity = float(cfg.vfx_intensity)
-
-    events: list[VFXEvent] = []
-
-    def emit(t: float, slot: str) -> None:
-        """Append one event per effect bound to `slot`."""
-        if t < 0.0 or t > clip_duration:
-            return
-        effects = triggers.get(slot, []) or []
-        color = colors.get(slot, "#ffffff")
-        for fx in effects:
-            if fx not in DEFAULT_DURATIONS_MS:
-                continue  # unknown effect name — skip silently
-            events.append(VFXEvent(
-                t=t, effect=fx, color=color,
-                intensity=intensity,
-                duration_ms=DEFAULT_DURATIONS_MS[fx],
-            ))
+    cues: list[tuple[float, str]] = []
 
     hook = clip.get("hook")
     if isinstance(hook, dict) and str(hook.get("text", "")).strip():
-        emit(0.05, "hook-impact")
+        cues.append((0.05, "hook-impact"))
 
-    semantic_on = (cfg.sfx_semantic_mode
-                   or "sparing").lower() != "off"
+    if semantic_cues_enabled(cfg):
+        cues += [(t, "ding") for t in _bigstat_times(clip, clip_duration)]
 
-    if semantic_on:
-        for co in (clip.get("callouts") or []):
-            try:
-                ls = float(co["local_start"])
-                if not math.isfinite(ls):
-                    raise ValueError("callout timing must be finite")
-            except (KeyError, ValueError, TypeError) as exc:
-                log.warning("Skipping VFX callout with invalid timing: %s", exc)
-                continue
-            if is_bigstat_callout(co):
-                emit(max(0.0, min(ls, clip_duration)), "ding")
+    cues += semantic_word_cues(words, cfg, clip_duration)
 
-    for time, slot in semantic_word_cues(words, cfg, clip_duration):
-        emit(time, slot)
-
+    events = [e for t, slot in cues
+              for e in _effect_events(cfg, intensity, t, slot, clip_duration)]
     # Sort by time. We DO NOT dedup across effects — a hook frame
     # legitimately runs glare + zoom-punch + flash simultaneously.
     events.sort(key=lambda e: (e.t, e.effect))

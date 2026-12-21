@@ -24,13 +24,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import story_review
 from ._files import atomic_write
 from ._media import probe_duration
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from .captions import slice_words_for_segments
 from .config import Config
-from .records import CleaningPlan, ClipManifest, Segment, TranscriptWord
+from .records import CleaningPlan, ClipManifest, Segment, StoryReview, TranscriptWord
+from .story_review import approval
 
 log = logging.getLogger(__name__)
 
@@ -64,17 +64,8 @@ def clean_all(
         )
         local_words = plan["local_words"]
         review = m.get("story_review")
-        if cfg.story_check and review is not None and (
-            not story_review.matches_approval(
-                review, source_words, snapped, plan["retained_segments"],
-                m.get("seam_xfade_seconds"),
-            )
-            or review.get("cut_segment_durations") != m.get("segment_durations")
-        ):
-            raise ValueError(
-                f"Clip {rank}: cleaned speech differs from the approved story review. "
-                "Run again with --from-step 3 --story-check."
-            )
+        if cfg.story_check and review is not None:
+            _require_approved_cleaning(m, review, source_words, snapped, plan)
 
         if not local_words:
             log.warning("Clip %d: no transcript words for local timeline; copying raw as cleaned", rank)
@@ -120,6 +111,27 @@ def clean_all(
     return clip_manifests
 
 
+def _require_approved_cleaning(
+    m: ClipManifest,
+    review: StoryReview,
+    source_words: list[TranscriptWord],
+    snapped: list[Segment],
+    plan: CleaningPlan,
+) -> None:
+    """Raise when the cleaned speech no longer matches the approved story review."""
+    if (
+        not approval.matches_approval(
+            review, source_words, snapped, plan["retained_segments"],
+            m.get("seam_xfade_seconds"),
+        )
+        or review.get("cut_segment_durations") != m.get("segment_durations")
+    ):
+        raise ValueError(
+            f"Clip {m['rank']}: cleaned speech differs from the approved story review. "
+            "Run again with --from-step 3 --story-check."
+        )
+
+
 def plan_cleaning(
     source_words: list[TranscriptWord],
     segments: list[Segment],
@@ -135,9 +147,9 @@ def plan_cleaning(
     approval before cleaning proceeds.
     """
     if cfg.story_check:
-        story_review.require_safe_boundaries(source_words, segments)
+        approval.require_safe_boundaries(source_words, segments)
     else:
-        story_review.require_valid_timing(source_words, segments)
+        approval.require_valid_timing(source_words, segments)
     local_words = slice_words_for_segments(
         source_words, segments,
         xfade_seconds=cfg.seam_xfade_seconds if xfade_seconds is None else xfade_seconds,
@@ -256,51 +268,41 @@ def _filler_cuts(words: list[TranscriptWord], cfg: Config) -> list[tuple[float, 
     """
     fillers = {f.lower().strip() for f in cfg.fillers}
     single = {f for f in fillers if " " not in f}
-    multi = [f.split() for f in fillers if " " in f]
-
-    def safe_pad(prev_end_t: float, cut_start: float, cut_end: float, next_start_t: float) -> tuple[float, float]:
-        # Clamp the padded cut so it never enters the previous or next word.
-        cs = max(prev_end_t, cut_start - cfg.filler_pad_seconds)
-        ce = min(next_start_t, cut_end + cfg.filler_pad_seconds)
-        return cs, ce
+    # Single-word fillers are checked first. Phrases are then tried longest first, so the
+    # result does not depend on set order.
+    multi = sorted((f.split() for f in fillers if " " in f), key=len, reverse=True)
 
     cuts: list[tuple[float, float]] = []
     n = len(words)
     i = 0
     while i < n:
-        w = words[i]
-        text = _match_key(w)
-        # Single-word filler
-        if text in single:
-            prev_end = float(words[i - 1]["end"]) if i > 0 else 0.0
-            next_start = float(words[i + 1]["start"]) if i + 1 < n else float(w["end"]) + 1.0
-            cs, ce = safe_pad(prev_end, float(w["start"]), float(w["end"]), next_start)
-            if ce > cs:
-                cuts.append((cs, ce))
+        span = _filler_span(words, i, single, multi)
+        if not span:
             i += 1
             continue
-
-        # Multi-word filler — check each phrase
-        matched = False
-        for parts in multi:
-            if i + len(parts) > n:
-                continue
-            ok = all(_match_key(words[i + j]) == parts[j] for j in range(len(parts)))
-            if ok:
-                prev_end = float(words[i - 1]["end"]) if i > 0 else 0.0
-                last = words[i + len(parts) - 1]
-                after = words[i + len(parts)] if i + len(parts) < n else None
-                next_start = float(after["start"]) if after else float(last["end"]) + 1.0
-                cs, ce = safe_pad(prev_end, float(w["start"]), float(last["end"]), next_start)
-                if ce > cs:
-                    cuts.append((cs, ce))
-                i += len(parts)
-                matched = True
-                break
-        if not matched:
-            i += 1
+        prev_end = float(words[i - 1]["end"]) if i > 0 else 0.0
+        last = words[i + span - 1]
+        next_start = float(words[i + span]["start"]) if i + span < n else float(last["end"]) + 1.0
+        # Clamp the padded cut so it never enters the previous or next word.
+        cs = max(prev_end, float(words[i]["start"]) - cfg.filler_pad_seconds)
+        ce = min(next_start, float(last["end"]) + cfg.filler_pad_seconds)
+        if ce > cs:
+            cuts.append((cs, ce))
+        i += span
 
     return cuts
+
+
+def _filler_span(words: list[TranscriptWord], i: int, single: set[str], multi: list[list[str]]) -> int:
+    """Return how many words a filler starting at `i` covers, or 0 for none."""
+    if _match_key(words[i]) in single:
+        return 1
+    for parts in multi:
+        if i + len(parts) > len(words):
+            continue
+        if all(_match_key(words[i + j]) == parts[j] for j in range(len(parts))):
+            return len(parts)
+    return 0
 
 
 def _silence_cuts(words: list[TranscriptWord], cfg: Config) -> list[tuple[float, float]]:
@@ -345,7 +347,7 @@ def _apply_cuts_ffmpeg(input_path: Path, cuts: list[tuple[float, float]], out_pa
             "-movflags", "+faststart",
             str(out_path),
         ]
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return
 
     # Video cuts have frame precision. Audio must use sample-accurate trims:
@@ -381,7 +383,7 @@ def _apply_cuts_ffmpeg(input_path: Path, cuts: list[tuple[float, float]], out_pa
         "-movflags", "+faststart",
         str(out_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
 
 
 def _adjust_word_timings_after_cuts(
