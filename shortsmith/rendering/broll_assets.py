@@ -11,6 +11,7 @@ import re
 import shutil
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -78,6 +79,11 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
       None for any uncached URL.
     """
     global _LAST_FETCH_AT
+
+    # Photo and logo URLs come from API responses. urlopen would also read file: URLs.
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        print(f"    fetch refused {url[:60]}: not an http(s) URL")
+        return None
 
     # 1. Local cache hit.
     cache_path = _cache_path_for(url)
