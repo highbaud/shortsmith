@@ -19,6 +19,11 @@ All notable changes to this project will be documented in this file.
   copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
   lines now carry the module name (`[shortsmith.rendering.finalize]`,
   `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
+- Progress lines in `rendering/broll_assets.py`, `gen_broll.py`, and `apply_remotion.py`
+  go to module loggers in place of `print`. They now appear on stderr with the
+  standard log prefix, and `gen_broll` and `apply_remotion` call `setup_logging()` in
+  `main()`. Stdout keeps only command output: the two audit reports and the
+  `gen_broll --dry-run` slide JSON, which a caller can now parse as is.
 - B-roll asset downloads (logos, person photos, Wikidata lookups) go through the
   public-source guard: `broll_assets._http_get` calls `source_capture.fetch_public`.
   A URL, a DNS answer, or a redirect that leads to a private, loopback, or internal

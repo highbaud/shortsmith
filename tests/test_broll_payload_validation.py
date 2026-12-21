@@ -90,9 +90,9 @@ class TestGenerationTimeIdentity:
         ({"type": "list", "title": "Where it went"}, "items"),
         ({"type": "list", "title": "x", "items": []}, "items"),
     ])
-    def test_a_slide_that_cannot_resolve_is_dropped(self, slide, missing, capsys):
+    def test_a_slide_that_cannot_resolve_is_dropped(self, slide, missing, caplog):
         assert self._norm(slide) == []
-        assert missing in capsys.readouterr().out
+        assert missing in caplog.text
 
     @pytest.mark.parametrize("slide", [
         {"type": "person", "person": "Jed McCaleb"},

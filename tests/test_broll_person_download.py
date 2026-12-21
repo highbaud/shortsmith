@@ -106,7 +106,7 @@ def test_unresolvable_person_writes_nothing(
     people: Path,
     out_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
     identity,
     candidates,
     message: str,
@@ -114,6 +114,6 @@ def test_unresolvable_person_writes_nothing(
     _serve(monkeypatch, identity, candidates, {"u": b"not an image"})
 
     assert broll_assets._download_person("Jane Doe", out_dir) is None
-    assert message in capsys.readouterr().out
+    assert message in caplog.text
     assert list(people.iterdir()) == []
     assert list(out_dir.iterdir()) == []

@@ -27,6 +27,7 @@ MAIN_ENTRY_POINTS = [
     "scripts/build_sfx_pack.py", "scripts/ingest_premade.py", "scripts/redo_existing.py",
     "scripts/redo_outdated.py", "scripts/render_all.py", "scripts/reprocess_all.py",
     "shortsmith/rendering/add_sfx.py", "shortsmith/rendering/finalize.py",
+    "shortsmith/rendering/apply_remotion.py", "shortsmith/rendering/gen_broll.py",
 ]
 
 LOG_LINE = r"\d\d:\d\d:\d\d \[shortsmith\] INFO: ready\n"
@@ -113,3 +114,22 @@ def test_entry_point_main_sets_up_logging(entry_point: str) -> None:
 @pytest.mark.parametrize("module", [add_sfx, finalize, finalize_exports])
 def test_rendering_command_modules_log_under_their_module_name(module: ModuleType) -> None:
     assert module.log.name == module.__name__
+
+
+# (file, function) -> why it prints. Everything else in these modules logs.
+PRINTS = {
+    ("shortsmith/rendering/broll_assets.py", "audit_people"): "the audit report is the command's output",
+    ("shortsmith/rendering/broll_assets.py", "audit_brands"): "the audit report is the command's output",
+    ("shortsmith/rendering/gen_broll.py", "generate"): "the dry-run slide JSON is the command's output",
+}
+
+
+def test_rendering_progress_lines_go_to_loggers_not_print() -> None:
+    found: set[tuple[str, str]] = set()
+    for name in ("broll_assets.py", "gen_broll.py", "apply_remotion.py"):
+        path = ROOT / "shortsmith" / "rendering" / name
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if isinstance(function, ast.FunctionDef) and _calls(function, "print"):
+                found.add((path.relative_to(ROOT).as_posix(), function.name))
+    assert found == set(PRINTS)

@@ -111,12 +111,12 @@ def test_verify_rewrites_src_to_the_verified_photo(tmp_path: Path) -> None:
 
 
 def test_verify_drops_a_person_with_no_verified_photo(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     slides = [{"type": "person", "name": "David Schwartz",
                "src": "assets/broll/person-davidschwartz.jpg", "start": 1.0, "end": 4.0}]
     assert broll_assets.verify_person_slides(slides, tmp_path, resolve=lambda *a, **k: None) == []
-    assert "David Schwartz" in capsys.readouterr().out
+    assert "David Schwartz" in caplog.text
 
 
 def test_verify_passes_the_role_as_the_disambiguation_hint(tmp_path: Path) -> None:

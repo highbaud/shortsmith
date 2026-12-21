@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import logging
 import os
 import random
 import re
@@ -19,6 +20,8 @@ from shortsmith._files import atomic_write
 from shortsmith.config import REPO_ROOT
 
 from . import brand_logos, mentions, person_photos, source_capture, wikidata
+
+log = logging.getLogger(__name__)
 
 UA = "shortsmith/0.5 (+https://github.com/highbaud/shortsmith)"
 
@@ -82,43 +85,39 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
     """
     global _LAST_FETCH_AT
 
-    # Photo and logo URLs come from API responses. urlopen would also read file: URLs.
+    # Photo and logo URLs come from API responses: refuse other schemes before the cache is read.
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
-        print(f"    fetch refused {url[:60]}: not an http(s) URL")
+        log.warning("fetch refused %s: not an http(s) URL", url[:60])
         return None
 
-    # 1. Local cache hit.
     cache_path = _cache_path_for(url)
     cached = _read_cache(cache_path)
     if cached is not None:
         return cached
 
-    # 2. Offline mode — never hit the network.
     if os.environ.get("SHORTSMITH_BROLL_OFFLINE"):
         return None
 
-    # 3. Polite throttle.
     elapsed = time.monotonic() - _LAST_FETCH_AT
     if elapsed < _THROTTLE_SECONDS:
         time.sleep(_THROTTLE_SECONDS - elapsed + random.uniform(0.0, 0.2))
 
-    # 4. Live fetch with retry on rate-limit / unavailable.
     for attempt in range(max_retries):
         try:
             data = source_capture.fetch_public(url, user_agent=UA)[0]
         except source_capture.PublicHTTPError as e:
             if e.status in (429, 503) and attempt < max_retries - 1:
                 wait = (2**attempt) + random.uniform(0.0, 1.0)
-                print(f"    HTTP {e.status} from {url[:60]}; backing off {wait:.1f}s")
+                log.warning("HTTP %d from %s; backing off %.1fs", e.status, url[:60], wait)
                 time.sleep(wait)
                 continue
-            print(f"    fetch failed {url}: HTTP {e.status}")
+            log.warning("fetch failed %s: HTTP %d", url, e.status)
             break
         except (ValueError, RuntimeError, TimeoutError, OSError, http.client.HTTPException) as e:
-            print(f"    fetch failed {url}: {e}")
+            log.warning("fetch failed %s: %s", url, e)
             break
         if not data:
-            print(f"    fetch failed {url}: empty body")
+            log.warning("fetch failed %s: empty body", url)
             break
         _LAST_FETCH_AT = time.monotonic()
         _write_cache(cache_path, data)
@@ -141,7 +140,7 @@ def _download_logo(brand: str, out_dir: Path) -> tuple[str, bool] | None:
         return None
     path = out_dir / f"logo-{_slug(brand)}{result.ext}"
     atomic_write(path, result.data)
-    print(f"    {brand} -> {result.source}: {result.detail}")
+    log.info("%s -> %s: %s", brand, result.source, result.detail)
     return (f"assets/broll/{path.name}", False)
 
 
@@ -234,7 +233,7 @@ def _manual_provenance(photo: Path) -> dict[str, str]:
     try:
         data = json.loads(sidecar.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
-        print(f"    ! unreadable provenance sidecar {sidecar.name}; ignoring it")
+        log.warning("! unreadable provenance sidecar %s; ignoring it", sidecar.name)
         return {}
     if not isinstance(data, dict):
         return {}
@@ -272,7 +271,7 @@ def _download_person(
         entry = {"origin": "manual", "file": f"manual/{manual.name}", **_manual_provenance(manual)}
         if _read_manifest().get(name) != entry:
             _record_manifest(name, entry)
-        print(f"    {name}: manual photo {manual.name}")
+        log.info("%s: manual photo %s", name, manual.name)
         return f"assets/broll/{dest.name}"
 
     cached = None if fresh else _cached_person_photo(slug)
@@ -281,10 +280,10 @@ def _download_person(
             _http_get, name, role_hint, seed
         )
         if not identity:
-            print(f"    no Wikidata person matches {name!r} (role hint: {role_hint!r})")
+            log.warning("no Wikidata person matches %r (role hint: %r)", name, role_hint)
             return None
         if not candidates:
-            print(f"    {identity.summary()}: no verified free photo")
+            log.warning("%s: no verified free photo", identity.summary())
             return None
 
         for cand in candidates:
@@ -306,10 +305,10 @@ def _download_person(
                         "cached_as": cached.name,
                     },
                 )
-                print(f"    {identity.qid} {identity.label} -> {cand.title} ({cand.origin})")
+                log.info("%s %s -> %s (%s)", identity.qid, identity.label, cand.title, cand.origin)
                 break
         else:
-            print(f"    {identity.summary()}: {len(candidates)} candidate(s), none downloadable")
+            log.warning("%s: %d candidate(s), none downloadable", identity.summary(), len(candidates))
             return None
 
     dest = out_dir / f"person-{slug}{cached.suffix}"
@@ -344,10 +343,10 @@ def verify_person_slides(
         out_dir.mkdir(parents=True, exist_ok=True)
         src = resolve(name, out_dir, role_hint=slide.get("role") or "") if name else None
         if not src:
-            print(f"  ! no verified photo for {name!r}; dropping the person slide")
+            log.warning("! no verified photo for %r; dropping the person slide", name)
             continue
         if src != slide.get("src"):
-            print(f"  person slide {name!r}: {slide.get('src')!r} -> {src!r} (verified)")
+            log.info("person slide %r: %r -> %r (verified)", name, slide.get("src"), src)
         kept.append({**slide, "src": src})
     return kept
 
@@ -403,7 +402,7 @@ def resolve_assets(
                 continue
             got = _download_logo(brand, out_dir)
             if not got:
-                print(f"  ! logo not found for {brand!r}; dropping slide")
+                log.warning("! logo not found for %r; dropping slide", brand)
                 continue
             s["src"], s["monochrome"] = got
             resolved.append(s)
@@ -417,7 +416,7 @@ def resolve_assets(
                 person, out_dir, seed=photo_seed, role_hint=s.get("role") or "", fresh=fresh_photo
             )
             if not src:
-                print(f"  ! no verified photo for {person!r}; dropping slide")
+                log.warning("! no verified photo for %r; dropping slide", person)
                 continue
             s["src"] = src
             resolved.append(s)
