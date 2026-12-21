@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -126,3 +128,18 @@ def test_no_deliverable_leaves_the_export_alone(library: dict) -> None:
     assert finalize.phase2_consolidate() == 0
     assert finalize.phase2_consolidate(allow_unmixed=True) == 0
     assert library["exported"].read_bytes() == b"old export"
+
+
+def test_qa_probe_failure_is_logged_and_fails_qa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def failing_ffprobe(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(finalize, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(finalize.subprocess, "run", failing_ffprobe)
+
+    with caplog.at_level(logging.WARNING, logger="finalize"):
+        assert finalize._qa_streams(tmp_path / "clip.mp4") == (False, 0, 0)
+
+    assert "QA probe failed for clip.mp4" in caplog.text

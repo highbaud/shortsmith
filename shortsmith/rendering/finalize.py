@@ -235,7 +235,9 @@ def _qa_streams(p: Path) -> tuple[bool, int, int]:
         has_audio = any(s.get("codec_type") == "audio" for s in streams)
         vid: dict = next((s for s in streams if s.get("codec_type") == "video"), {})
         return has_audio, int(vid.get("width", 0) or 0), int(vid.get("height", 0) or 0)
-    except Exception:
+    # Any probe failure must hold the export, not stop the run.
+    except Exception as exc:  # noqa: BLE001
+        log.warning("  QA probe failed for %s: %s", p.name, exc)
         return False, 0, 0
 
 

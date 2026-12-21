@@ -98,10 +98,7 @@ def _within_official(url: str, official: str) -> bool:
         return False
     prefix = _scope_path(site.path).rstrip("/")
     page_path = _scope_path(page.path)
-    if prefix and (
-        _host(url) != _host(official)
-        or (page_path != prefix and not page_path.startswith(prefix + "/"))
-    ):
+    if prefix and page_path != prefix and not page_path.startswith(prefix + "/"):
         return False
     required = urllib.parse.parse_qs(site.query, keep_blank_values=True)
     actual = urllib.parse.parse_qs(page.query, keep_blank_values=True)

@@ -54,29 +54,24 @@ def enhance_all(
 
     jobs = _plan_jobs(clip_manifests, enhanced_dir, tmp_dir)
 
-    # 1. Extract all source WAVs at 48 kHz mono
     for job in jobs:
         _extract_source(job)
 
-    # 2. Run primary engine in batch
     for job in jobs:
         job.enh_wav.unlink(missing_ok=True)
     engine = cfg.enhance_engine.lower()
     successful_indices = _enhance_primary(jobs) if engine == "clearvoice" else set()
 
-    # 3. Fall back per-clip for any not yet enhanced
     fallback_engines = [e for e in _FALLBACK_ENGINES if e != engine]
     for index, job in enumerate(jobs):
         if index in successful_indices and job.enh_wav.is_file():
             continue
         _enhance_with_fallbacks(job, [engine, *fallback_engines])
 
-    # 3.5 Loudness normalization (two-pass loudnorm) to a consistent LUFS.
     if cfg.loudness_enabled:
         for job in jobs:
             _normalize_enhanced(job, cfg)
 
-    # 4. Mux enhanced audio back over each cleaned video
     for job in jobs:
         _mux_enhanced(job)
 
@@ -183,7 +178,6 @@ def _mux_enhanced(job: _EnhancementJob) -> None:
         "-movflags", "+faststart",
         str(job.out_video),
     ], check=True, capture_output=True)
-    # Update manifest
     job.manifest["enhanced_path"] = str(job.out_video)
 
 

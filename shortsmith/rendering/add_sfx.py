@@ -129,7 +129,7 @@ def _mix_clip(final: Path, proj: Path, events: list[sfx.SfxEvent], sfx_map: dict
     return ok, out
 
 
-def _process_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None],
+def _add_sfx_to_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None],
                   sfx_map: dict[str, list[Path]], cfg: Config, overwrite: bool,
                   counts: Counter[str]) -> None:
     rank = clip.get("rank")
@@ -166,7 +166,7 @@ def _process_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None]
         log.info("%s/short-%02d: %d events -> %s", wd.name[:28], rank, len(events), out.name)
 
 
-def _process_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, overwrite: bool,
+def _add_sfx_to_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, overwrite: bool,
                       counts: Counter[str]) -> bool:
     """Process one work dir; returns True when it counts as done."""
     clips_p, cm_p = wd / "clips.json", wd / "cut_manifests.json"
@@ -181,7 +181,7 @@ def _process_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, ove
     if not clips:
         return False
     for clip in clips:
-        _process_clip(wd, clip, words_by_rank, sfx_map, cfg, overwrite, counts)
+        _add_sfx_to_clip(wd, clip, words_by_rank, sfx_map, cfg, overwrite, counts)
     return True
 
 
@@ -203,7 +203,7 @@ def main() -> int:
     counts: Counter[str] = Counter()
     done = 0
     for wd in sorted(WORK_ROOT.iterdir()):
-        if wd.is_dir() and _process_work_dir(wd, sfx_map, cfg, overwrite, counts):
+        if wd.is_dir() and _add_sfx_to_work_dir(wd, sfx_map, cfg, overwrite, counts):
             done += 1
 
     log.info("DONE. work_dirs=%d applied=%d skipped(no render)=%d failed=%d",
