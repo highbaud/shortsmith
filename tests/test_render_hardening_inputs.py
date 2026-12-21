@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from shortsmith import layouts
-from shortsmith.rendering import finalize
+from shortsmith.rendering import finalize, finalize_exports
 from shortsmith.rendering import render_remotion as rr
 
 
@@ -97,10 +97,10 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     proj = auto / "0805" / "short-01-topic"
     (proj / "renders").mkdir(parents=True)
     (proj / "renders" / "final_remotion.mp4").write_bytes(b"mp4")
-    monkeypatch.setattr(finalize, "AUTO_SHORTS_ROOT", auto)
-    monkeypatch.setattr(finalize, "WORK_ROOT", tmp_path / "work")
-    monkeypatch.setattr(finalize, "KIT_RENDERS", tmp_path / "renders")
-    monkeypatch.setattr(finalize, "ALL_DIR", tmp_path / "renders" / "_all")
+    monkeypatch.setattr(finalize_exports, "AUTO_SHORTS_ROOT", auto)
+    monkeypatch.setattr(finalize_exports, "WORK_ROOT", tmp_path / "work")
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", tmp_path / "renders")
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", tmp_path / "renders" / "_all")
     monkeypatch.setattr(finalize, "_qa_streams", lambda p: (True, 1080, 1920))
     return tmp_path
 

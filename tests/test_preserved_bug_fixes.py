@@ -17,7 +17,7 @@ from shortsmith.rendering import add_sfx, render_remotion
 class TestAddSfxSkipsStagedTemps:
     """A crashed render leaves `renders/_base.mp4` or `_sfx_tmp.mp4` behind. When
     one of those was the newest file, add_sfx mixed the sound effects onto the
-    uncaptioned staged copy and shipped it. finalize.best_render already skipped
+    uncaptioned staged copy and shipped it. finalize_exports.best_render already skipped
     them; add_sfx was the only reader that did not."""
 
     def _project(self, tmp_path, monkeypatch, names):

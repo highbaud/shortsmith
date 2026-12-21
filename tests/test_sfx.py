@@ -218,3 +218,88 @@ def test_nonfinite_authored_cues_do_not_enter_sound_or_visual_plans(time, caplog
     assert plan_events(clip, words, FULL_MAP, cfg, 10) == []
     assert plan_vfx_events(clip, words, cfg, 10) == []
     assert "timing must be finite" in caplog.text
+
+
+_PIN_MAP = {s: [Path(f"{s}.wav")] for s in
+            ("swipe-in", "swipe-out", "hook-impact", "cash-register",
+             "wrong-answer", "ding", "whoosh")}
+_PIN_CLIP = {"hook": {"text": "Big"}, "callouts": [
+    {"local_start": 5.0, "duration": 2.0, "text": "$5M", "style": "bigstat"},
+    {"local_start": 8.0, "duration": 1.5, "text": "point"},
+    {"local_start": 25.0, "text": "late"},
+    {"local_start": -3.0, "duration": 1.0, "text": "early"},
+    {"local_start": "bad"}, {"duration": 1},
+]}
+_PIN_WORDS = [{"text": t, "start": s} for t, s in [
+    ("Million,", 1.0), ("million", 1.04), ("crashed", 3.0), ("$20", 9.0),
+    ("cash", 12.0), ("rip", 21.0), ("5k", -1.0)]]
+_SWIPES_OFF = [
+    (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (5.0, "swipe-in", 0.55),
+    (8.0, "swipe-in", 0.55), (20.0, "swipe-in", 0.55)]
+_PINNED_PLANS = {
+    ("sparing", False): [
+        (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "cash-register", 0.85),
+        (3.0, "wrong-answer", 0.7), (5.0, "ding", 0.7), (8.0, "swipe-in", 0.55),
+        (20.0, "swipe-in", 0.55)],
+    ("sparing", True): [
+        (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "cash-register", 0.85),
+        (1.0, "swipe-out", 0.45), (3.0, "wrong-answer", 0.7), (5.0, "ding", 0.7),
+        (7.0, "swipe-out", 0.45), (8.0, "swipe-in", 0.55), (9.5, "swipe-out", 0.45),
+        (20.0, "swipe-in", 0.55), (20.0, "swipe-out", 0.45)],
+    ("every", False): [
+        (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "cash-register", 0.85),
+        (3.0, "wrong-answer", 0.7), (5.0, "ding", 0.7), (8.0, "swipe-in", 0.55),
+        (9.0, "cash-register", 0.85), (12.0, "cash-register", 0.85), (20.0, "swipe-in", 0.55)],
+    ("every", True): [
+        (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "cash-register", 0.85),
+        (1.0, "swipe-out", 0.45), (1.04, "cash-register", 0.85), (3.0, "wrong-answer", 0.7),
+        (5.0, "ding", 0.7), (7.0, "swipe-out", 0.45), (8.0, "swipe-in", 0.55),
+        (9.0, "cash-register", 0.85), (9.5, "swipe-out", 0.45), (12.0, "cash-register", 0.85),
+        (20.0, "swipe-in", 0.55), (20.0, "swipe-out", 0.45)],
+    ("off", False): _SWIPES_OFF,
+    ("off", True): [
+        (0.0, "swipe-in", 0.55), (0.05, "hook-impact", 0.7), (1.0, "swipe-out", 0.45),
+        (5.0, "swipe-in", 0.55), (7.0, "swipe-out", 0.45), (8.0, "swipe-in", 0.55),
+        (9.5, "swipe-out", 0.45), (20.0, "swipe-in", 0.55), (20.0, "swipe-out", 0.45)],
+}
+
+
+@pytest.mark.parametrize(("mode", "swipe_out"), list(_PINNED_PLANS))
+def test_plan_events_pinned_event_lists(mode: str, swipe_out: bool) -> None:
+    cfg = Config(sfx_semantic_mode=mode, sfx_swipe_out=swipe_out)
+    events = plan_events(_PIN_CLIP, _PIN_WORDS, _PIN_MAP, cfg, 20.0)
+    assert [(e.t, e.slot, e.gain) for e in events] == _PINNED_PLANS[(mode, swipe_out)]
+
+
+def test_plan_events_defaults_missing_slot_gain_to_one() -> None:
+    cfg = Config(sfx_slot_gain={})
+    events = plan_events({"hook": {"text": "x"}}, [], _PIN_MAP, cfg, 10.0)
+    assert [(e.t, e.slot, e.gain) for e in events] == [(0.05, "hook-impact", 1.0)]
+
+
+def test_blank_hook_text_and_missing_slot_add_no_events() -> None:
+    clip = {"hook": {"text": "  "}, "callouts": [{"local_start": 1.0, "text": "$5", "style": "bigstat"}]}
+    partial = {"swipe-in": [Path("swipe-in.wav")]}
+    events = plan_events(clip, [], partial, Config(), 10.0)
+    assert [(e.t, e.slot) for e in events] == [(1.0, "swipe-in")]
+
+
+def test_pack_with_no_existing_files_falls_back_to_slot_files(tmp_path: Path) -> None:
+    (tmp_path / "pack").mkdir()
+    (tmp_path / "pack" / "pack.json").write_text('{"ding": ["gone.wav"]}', encoding="utf-8")
+    (tmp_path / "ding.mp3").write_bytes(b"a")
+    (tmp_path / "ding.wav").write_bytes(b"a")
+    assert load_sfx_map(tmp_path) == {"ding": [tmp_path / "ding.wav"]}
+
+
+def test_pack_keeps_valid_slots_and_skips_missing_files(tmp_path: Path) -> None:
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    (pack / "pack.json").write_text('{"ding": ["a.wav", "gone.wav", "b.wav"]}', encoding="utf-8")
+    (pack / "a.wav").write_bytes(b"a")
+    (pack / "b.wav").write_bytes(b"b")
+    assert load_sfx_map(tmp_path) == {"ding": [pack / "a.wav", pack / "b.wav"]}
+
+
+def test_missing_sfx_dir_gives_empty_map(tmp_path: Path) -> None:
+    assert load_sfx_map(tmp_path / "nope") == {}

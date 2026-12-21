@@ -131,3 +131,44 @@ def test_to_props_shape():
         "t": 1.5, "effect": "glare", "color": "#f5c842",
         "intensity": 0.8, "durationMs": 280,
     }
+
+
+_PIN_CLIP = {"hook": {"text": "Big"}, "callouts": [
+    {"local_start": 5.0, "duration": 2.0, "text": "$5M", "style": "bigstat"},
+    {"local_start": 8.0, "duration": 1.5, "text": "point"},
+    {"local_start": 25.0, "text": "$9", "style": "bigstat"},
+    {"local_start": -3.0, "text": "$1", "style": "bigstat"},
+    {"local_start": "bad"}, {"duration": 1},
+]}
+_PIN_WORDS = [{"text": t, "start": s} for t, s in [
+    ("Million,", 1.0), ("million", 1.04), ("crashed", 3.0), ("$20", 9.0),
+    ("cash", 12.0), ("rip", 21.0), ("5k", -1.0)]]
+_HOOK = [(0.05, "flash", "#ffffff"), (0.05, "glare", "#ffffff"), (0.05, "zoom-punch", "#ffffff")]
+_GOLD, _RED = "#f5c842", "#ff3653"
+_PINNED = {
+    "sparing": [
+        (0.0, "glare", _GOLD), *_HOOK, (1.0, "flash", _GOLD), (1.0, "glare", _GOLD),
+        (3.0, "flash", _RED), (3.0, "zoom-punch", _RED), (5.0, "glare", _GOLD),
+        (20.0, "glare", _GOLD)],
+    "every": [
+        (0.0, "glare", _GOLD), *_HOOK, (1.0, "flash", _GOLD), (1.0, "glare", _GOLD),
+        (1.04, "flash", _GOLD), (1.04, "glare", _GOLD), (3.0, "flash", _RED),
+        (3.0, "zoom-punch", _RED), (5.0, "glare", _GOLD), (9.0, "flash", _GOLD),
+        (9.0, "glare", _GOLD), (12.0, "flash", _GOLD), (12.0, "glare", _GOLD),
+        (20.0, "glare", _GOLD)],
+    "off": _HOOK,
+}
+
+
+@pytest.mark.parametrize("mode", list(_PINNED))
+def test_plan_vfx_events_pinned_event_lists(mode: str) -> None:
+    cfg = Config(sfx_semantic_mode=mode, vfx_enabled=True)
+    events = plan_vfx_events(_PIN_CLIP, _PIN_WORDS, cfg, 20.0)
+    assert [(e.t, e.effect, e.color) for e in events] == _PINNED[mode]
+
+
+def test_unknown_effect_and_unbound_slot_are_skipped() -> None:
+    cfg = Config(vfx_enabled=True, vfx_triggers={"hook-impact": ["nope", "flash"], "ding": None})
+    clip = {"hook": {"text": "x"}, "callouts": [{"local_start": 1, "text": "$1", "style": "bigstat"}]}
+    events = plan_vfx_events(clip, [], cfg, 10.0)
+    assert [(e.t, e.effect, e.duration_ms) for e in events] == [(0.05, "flash", 90)]

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shortsmith.rendering import finalize
+from shortsmith.rendering import finalize, finalize_exports
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +117,7 @@ def test_phase0_finishes_every_short_then_fails_on_a_render_error(
         return proj / "renders" / "final_remotion.mp4"
 
     monkeypatch.setattr(finalize, "_clear_remotion_cache", lambda: None)
-    monkeypatch.setattr(finalize, "scoped_projects", lambda _slugs: [(tmp_path, bad), (tmp_path, good)])
+    monkeypatch.setattr(finalize_exports, "scoped_projects", lambda _slugs: [(tmp_path, bad), (tmp_path, good)])
     monkeypatch.setattr(apply_remotion, "apply_remotion", render)
     monkeypatch.delenv("SHORTSMITH_BROLL_SOURCES", raising=False)
     with pytest.raises(RuntimeError, match="Remotion render failed for: short-02-bad"):

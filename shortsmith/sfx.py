@@ -50,36 +50,26 @@ class SfxEvent:
     gain: float = 1.0
 
 
-def load_sfx_map(sfx_dir: Path = SFX_DIR) -> dict[str, list[Path]]:
-    """Map slot name -> list of variant file paths.
+def _read_pack(manifest: Path) -> dict[str, list[Path]]:
+    """Read pack.json; raises ValueError/OSError when the manifest is unusable."""
+    pack_dir = manifest.parent
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Expected an object mapping slots to lists of file names")
+    out: dict[str, list[Path]] = {}
+    for slot, files in data.items():
+        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+            log.warning("Ignoring invalid SFX slot %r in %s", slot, manifest)
+            continue
+        paths = [pack_dir / f for f in files if (pack_dir / f).is_file()]
+        if paths:
+            out[slot] = paths
+    return out
 
-    Prefers a curated, level-normalized pack at <sfx_dir>/pack/pack.json:
-        {"swipe-in": ["short-whoosh.wav", "short-whoosh2.wav"], ...}
-    (paths relative to the pack/ dir). Falls back to slot-named files directly
-    in sfx_dir (e.g. swipe-in.wav) when no pack manifest is present.
-    """
-    pack_dir = sfx_dir / "pack"
-    manifest = pack_dir / "pack.json"
-    if manifest.exists():
-        try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("Expected an object mapping slots to lists of file names")
-            out: dict[str, list[Path]] = {}
-            for slot, files in data.items():
-                if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
-                    log.warning("Ignoring invalid SFX slot %r in %s", slot, manifest)
-                    continue
-                paths = [pack_dir / f for f in files if (pack_dir / f).is_file()]
-                if paths:
-                    out[slot] = paths
-            if out:
-                return out
-        except (ValueError, OSError) as exc:
-            log.warning("Could not load SFX pack %s: %s; using slot files", manifest, exc)
 
-    # Fallback: slot-named files directly in sfx_dir.
-    out = {}
+def _slot_named_files(sfx_dir: Path) -> dict[str, list[Path]]:
+    """Fallback: slot-named files directly in sfx_dir."""
+    out: dict[str, list[Path]] = {}
     if not sfx_dir.exists():
         return out
     for slot in SLOTS:
@@ -91,6 +81,25 @@ def load_sfx_map(sfx_dir: Path = SFX_DIR) -> dict[str, list[Path]]:
     return out
 
 
+def load_sfx_map(sfx_dir: Path = SFX_DIR) -> dict[str, list[Path]]:
+    """Map slot name -> list of variant file paths.
+
+    Prefers a curated, level-normalized pack at <sfx_dir>/pack/pack.json:
+        {"swipe-in": ["short-whoosh.wav", "short-whoosh2.wav"], ...}
+    (paths relative to the pack/ dir). Falls back to slot-named files directly
+    in sfx_dir (e.g. swipe-in.wav) when no pack manifest is present.
+    """
+    manifest = sfx_dir / "pack" / "pack.json"
+    if manifest.exists():
+        try:
+            out = _read_pack(manifest)
+            if out:
+                return out
+        except (ValueError, OSError) as exc:
+            log.warning("Could not load SFX pack %s: %s; using slot files", manifest, exc)
+    return _slot_named_files(sfx_dir)
+
+
 def _norm_word(w: TranscriptWord) -> str:
     return (w.get("text") or w.get("word") or "").strip().lower().rstrip(".,!?:;\"')")
 
@@ -99,6 +108,28 @@ def is_bigstat_callout(callout: ClipCallout) -> bool:
     """A number card uses the same entrance cue for sound and visuals."""
     return (str(callout.get("style") or "").lower() == "bigstat"
             and _NUMBER_RE.search(str(callout.get("text", ""))) is not None)
+
+
+def semantic_cues_enabled(cfg: Config) -> bool:
+    """False when the semantic mode is "off" (structural cues only)."""
+    return (cfg.sfx_semantic_mode or "sparing").lower() != "off"
+
+
+def _word_slots(stem: str, money: set[str], negatives: set[str]) -> list[str]:
+    slots = []
+    if stem in money or "$" in stem or re.fullmatch(r"\d+[km]?", stem):
+        slots.append("cash-register")
+    if stem in negatives:
+        slots.append("wrong-answer")
+    return slots
+
+
+def _word_time(word: TranscriptWord, clip_duration: float) -> float | None:
+    """The word's start time, or None when it is not a finite time inside the clip."""
+    time = float(word.get("start", 0.0))
+    if not math.isfinite(time) or not 0.0 <= time <= clip_duration:
+        return None
+    return time
 
 
 def semantic_word_cues(words: Sequence[TranscriptWord], cfg: Config,
@@ -112,16 +143,11 @@ def semantic_word_cues(words: Sequence[TranscriptWord], cfg: Config,
     cues: list[tuple[float, str]] = []
     fired: set[str] = set()
     for word in words:
-        stem = _norm_word(word)
-        slots = []
-        if stem in money or "$" in stem or re.fullmatch(r"\d+[km]?", stem):
-            slots.append("cash-register")
-        if stem in negatives:
-            slots.append("wrong-answer")
+        slots = _word_slots(_norm_word(word), money, negatives)
         if not slots:
             continue
-        time = float(word.get("start", 0.0))
-        if not math.isfinite(time) or not 0.0 <= time <= clip_duration:
+        time = _word_time(word, clip_duration)
+        if time is None:
             continue
         for slot in slots:
             if mode != "sparing" or slot not in fired:
@@ -130,54 +156,49 @@ def semantic_word_cues(words: Sequence[TranscriptWord], cfg: Config,
     return cues
 
 
-def plan_events(clip: ClipSpec, words: Sequence[TranscriptWord], sfx_map: dict[str, list[Path]],
-                cfg: Config, clip_duration: float) -> list[SfxEvent]:
-    """Compute the ordered SFX events for one clip (no file I/O)."""
+def _event(cfg: Config, t: float, slot: str) -> SfxEvent:
+    return SfxEvent(t, slot, float((cfg.sfx_slot_gain or {}).get(slot, 1.0)))
+
+
+def _callout_timing(co: ClipCallout) -> tuple[float, float] | None:
+    """Return (local_start, duration), or None after logging an invalid callout."""
+    try:
+        ls = float(co["local_start"])
+        dur = float(co.get("duration", 2.0))
+        if not math.isfinite(ls) or not math.isfinite(dur):
+            raise ValueError("callout timing must be finite")
+    except (KeyError, ValueError, TypeError) as exc:
+        log.warning("Skipping SFX callout with invalid timing: %s", exc)
+        return None
+    return ls, dur
+
+
+def _callout_events(co: ClipCallout, sfx_map: dict[str, list[Path]], cfg: Config,
+                    clip_duration: float) -> list[SfxEvent]:
+    """Entrance cue (ding or swipe-in) and optional swipe-out for one callout."""
+    if not isinstance(co, dict):
+        log.warning("Skipping SFX callout: expected an object")
+        return []
+    timing = _callout_timing(co)
+    if timing is None:
+        return []
+    ls, dur = timing
+    ls = max(0.0, min(ls, clip_duration))
     events: list[SfxEvent] = []
-    have = sfx_map.__contains__
-    slot_gain = cfg.sfx_slot_gain or {}
+    # A bigstat number callout gets a ding as ITS entrance accent — so we
+    # skip the swipe-in for that one (otherwise swipe + ding stack and
+    # sound cluttered). Regular callouts get the swipe.
+    if semantic_cues_enabled(cfg) and "ding" in sfx_map and is_bigstat_callout(co):
+        events.append(_event(cfg, ls, "ding"))
+    elif "swipe-in" in sfx_map:
+        events.append(_event(cfg, ls, "swipe-in"))
+    if cfg.sfx_swipe_out and "swipe-out" in sfx_map:
+        events.append(_event(cfg, min(ls + dur, clip_duration), "swipe-out"))
+    return events
 
-    def g(slot: str) -> float:
-        return float(slot_gain.get(slot, 1.0))
 
-    # --- Hook impact ---
-    hook = clip.get("hook")
-    if have("hook-impact") and isinstance(hook, dict) and str(hook.get("text", "")).strip():
-        events.append(SfxEvent(0.05, "hook-impact", g("hook-impact")))
-
-    # --- Callout swipes + bigstat dings ---
-    callouts = clip.get("callouts") or []
-    semantic_on = (cfg.sfx_semantic_mode or "sparing").lower() != "off"
-    swipe_out_on = bool(cfg.sfx_swipe_out)
-    for co in callouts:
-        if not isinstance(co, dict):
-            log.warning("Skipping SFX callout: expected an object")
-            continue
-        try:
-            ls = float(co["local_start"])
-            dur = float(co.get("duration", 2.0))
-            if not math.isfinite(ls) or not math.isfinite(dur):
-                raise ValueError("callout timing must be finite")
-        except (KeyError, ValueError, TypeError) as exc:
-            log.warning("Skipping SFX callout with invalid timing: %s", exc)
-            continue
-        ls = max(0.0, min(ls, clip_duration))
-        # A bigstat number callout gets a ding as ITS entrance accent — so we
-        # skip the swipe-in for that one (otherwise swipe + ding stack and
-        # sound cluttered). Regular callouts get the swipe.
-        is_ding = semantic_on and have("ding") and is_bigstat_callout(co)
-        if is_ding:
-            events.append(SfxEvent(ls, "ding", g("ding")))
-        elif have("swipe-in"):
-            events.append(SfxEvent(ls, "swipe-in", g("swipe-in")))
-        if swipe_out_on and have("swipe-out"):
-            events.append(SfxEvent(min(ls + dur, clip_duration), "swipe-out", g("swipe-out")))
-
-    for time, slot in semantic_word_cues(words, cfg, clip_duration):
-        if have(slot):
-            events.append(SfxEvent(time, slot, g(slot)))
-
-    # De-dup near-identical (same slot within 80ms) and sort by time.
+def _dedupe_events(events: list[SfxEvent]) -> list[SfxEvent]:
+    """Sort by time and drop a same-slot event within 80ms of the previous one."""
     events.sort(key=lambda e: (e.t, e.slot))
     deduped: list[SfxEvent] = []
     for e in events:
@@ -185,6 +206,25 @@ def plan_events(clip: ClipSpec, words: Sequence[TranscriptWord], sfx_map: dict[s
             continue
         deduped.append(e)
     return deduped
+
+
+def plan_events(clip: ClipSpec, words: Sequence[TranscriptWord], sfx_map: dict[str, list[Path]],
+                cfg: Config, clip_duration: float) -> list[SfxEvent]:
+    """Compute the ordered SFX events for one clip (no file I/O)."""
+    events: list[SfxEvent] = []
+
+    hook = clip.get("hook")
+    if "hook-impact" in sfx_map and isinstance(hook, dict) and str(hook.get("text", "")).strip():
+        events.append(_event(cfg, 0.05, "hook-impact"))
+
+    for co in clip.get("callouts") or []:
+        events += _callout_events(co, sfx_map, cfg, clip_duration)
+
+    for time, slot in semantic_word_cues(words, cfg, clip_duration):
+        if slot in sfx_map:
+            events.append(_event(cfg, time, slot))
+
+    return _dedupe_events(events)
 
 
 def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[Path]],

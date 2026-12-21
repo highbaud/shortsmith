@@ -12,7 +12,7 @@ import pytest
 from scripts import reprocess_all
 from shortsmith import sfx
 from shortsmith.config import Config
-from shortsmith.rendering import add_sfx, finalize
+from shortsmith.rendering import add_sfx, finalize, finalize_exports
 from shortsmith.rendering.hyperframes import FONT_MARKER
 
 
@@ -37,13 +37,13 @@ def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         (project / "renders" / "final.mp4").write_bytes(b"original base")
         (project / "index.html").write_text(f"<html>{FONT_MARKER}</html>", encoding="utf-8")
         (videos / f"{name}.mp4").write_bytes(b"source")
-    for module in (add_sfx, finalize, reprocess_all):
+    for module in (add_sfx, finalize_exports, reprocess_all):
         monkeypatch.setattr(module, "WORK_ROOT", work)
         monkeypatch.setattr(module, "AUTO_SHORTS_ROOT", auto)
     monkeypatch.setattr(add_sfx, "SFX_DIR", sounds)
     monkeypatch.setattr(add_sfx, "KIT_RENDERS", tmp_path / "kit" / "renders")
-    monkeypatch.setattr(finalize, "KIT_RENDERS", tmp_path / "kit" / "renders")
-    monkeypatch.setattr(finalize, "ALL_DIR", tmp_path / "kit" / "renders" / "_all")
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", tmp_path / "kit" / "renders")
+    monkeypatch.setattr(finalize_exports, "ALL_DIR", tmp_path / "kit" / "renders" / "_all")
     monkeypatch.setattr(reprocess_all, "KIT_ROOT", tmp_path / "kit")
     monkeypatch.setattr(reprocess_all, "VIDEO_DIR", videos)
     monkeypatch.setattr(sys, "argv", ["batch.py"])
@@ -179,3 +179,41 @@ def test_unreadable_render_duration_fails_the_clip_instead_of_stacking_sfx(
     assert not (bad / "final_sfx.mp4").exists()
     assert (good / "final_sfx.mp4").read_bytes() == b"new mix"
     assert "Cannot read the duration" in caplog.text
+
+
+def _drop_bad_dir(library: dict) -> None:
+    for name in ("clips.json", "cut_manifests.json"):
+        (library["work"] / "bad" / name).unlink()
+
+
+def test_add_sfx_summary_counts_and_default_output_name(
+    library: dict, caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("INFO")
+    _drop_bad_dir(library)
+    assert add_sfx.main() == 0
+    good = library["auto"] / "good" / "short-01-current" / "renders"
+    assert (good / "final.mp4").read_bytes() == b"original base"
+    assert (good / "final_sfx.mp4").read_bytes() == b"new mix"
+    assert not (good / "_sfx_tmp.mp4").exists()
+    assert "DONE. work_dirs=1 applied=1 skipped(no render)=0 failed=0" in caplog.text
+    assert "SFX slots available: hook-impact" in caplog.text
+
+
+def test_add_sfx_overwrite_replaces_final_in_place(
+    library: dict, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _drop_bad_dir(library)
+    monkeypatch.setattr(sys, "argv", ["add_sfx.py", "--overwrite"])
+    assert add_sfx.main() == 0
+    good = library["auto"] / "good" / "short-01-current" / "renders"
+    assert (good / "final.mp4").read_bytes() == b"new mix"
+    assert not (good / "final_sfx.mp4").exists()
+
+
+def test_add_sfx_skips_clip_without_render(library: dict, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    _drop_bad_dir(library)
+    (library["auto"] / "good" / "short-01-current" / "renders" / "final.mp4").unlink()
+    assert add_sfx.main() == 0
+    assert "applied=0 skipped(no render)=1 failed=0" in caplog.text

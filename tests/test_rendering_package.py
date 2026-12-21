@@ -14,6 +14,7 @@ from shortsmith.rendering import (
     add_sfx,
     broll_assets,
     finalize,
+    finalize_exports,
     gen_broll,
     project_inputs,
     render_remotion,
@@ -39,7 +40,7 @@ def test_stable_commands_only_expose_the_canonical_main(module: str, implementat
 
 @pytest.mark.parametrize("module", [
     "render_stamp", "source_broll", "brand_logos", "person_photos", "wikidata",
-    "source_capture", "source_discovery", "project_selection",
+    "source_capture", "source_discovery", "project_selection", "finalize_exports",
 ])
 def test_library_helpers_have_no_command_compatibility_file(module: str) -> None:
     assert not (REPO_ROOT / "scripts" / (module + ".py")).exists()
@@ -56,8 +57,8 @@ def test_resources_keep_their_existing_repo_locations() -> None:
     assert render_stamp.SHORTSMITH_ROOT == REPO_ROOT
     assert source_capture._ROOT == REPO_ROOT
     assert finalize.SHORTSMITH_ROOT == add_sfx.SHORTSMITH_ROOT == REPO_ROOT
-    assert finalize.WORK_ROOT == add_sfx.WORK_ROOT == REPO_ROOT / "work"
-    assert finalize.KIT_RENDERS == add_sfx.KIT_RENDERS == config.KIT_ROOT / "renders"
+    assert finalize_exports.WORK_ROOT == add_sfx.WORK_ROOT == REPO_ROOT / "work"
+    assert finalize_exports.KIT_RENDERS == add_sfx.KIT_RENDERS == config.KIT_ROOT / "renders"
     assert (REPO_ROOT / "scripts" / "capture_source.mjs").is_file()
 
 

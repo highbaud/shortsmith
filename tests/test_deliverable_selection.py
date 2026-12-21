@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from shortsmith.rendering import add_sfx, finalize, project_inputs
+from shortsmith.rendering import add_sfx, finalize_exports, project_inputs
 
 
 def video(path: Path, modified: int) -> Path:
@@ -59,13 +59,13 @@ def test_finalize_prefers_remotion_but_sfx_command_uses_the_newest_candidate(
     newest = video(kit / "short-01-topic_2026.mp4", 300)
     monkeypatch.setattr(add_sfx, "AUTO_SHORTS_ROOT", auto)
     monkeypatch.setattr(add_sfx, "KIT_RENDERS", kit)
-    monkeypatch.setattr(finalize, "KIT_RENDERS", kit)
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", kit)
 
     assert remotion in project_inputs.non_sfx_renders(project, kit)
-    assert finalize.best_render(project) == remotion
+    assert finalize_exports.best_render(project) == remotion
     assert add_sfx.find_latest_non_sfx_render("source", 1) == (project, newest)
     remotion.unlink()
-    assert finalize.best_render(project) == newest
+    assert finalize_exports.best_render(project) == newest
 
 
 def test_equal_timestamps_keep_the_local_candidate_for_both_newest_policies(
@@ -78,18 +78,18 @@ def test_equal_timestamps_keep_the_local_candidate_for_both_newest_policies(
     video(kit / "short-01-topic_2026.mp4", 100)
     monkeypatch.setattr(add_sfx, "AUTO_SHORTS_ROOT", auto)
     monkeypatch.setattr(add_sfx, "KIT_RENDERS", kit)
-    monkeypatch.setattr(finalize, "KIT_RENDERS", kit)
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", kit)
 
     assert add_sfx.find_latest_non_sfx_render("source", 1) == (project, local)
-    assert finalize.best_render(project) == local
+    assert finalize_exports.best_render(project) == local
 
 
 def test_missing_candidate_roots_remain_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = tmp_path / "source/short-01-topic"
     kit = tmp_path / "missing-kit"
     monkeypatch.setattr(add_sfx, "AUTO_SHORTS_ROOT", tmp_path / "missing-projects")
-    monkeypatch.setattr(finalize, "KIT_RENDERS", kit)
+    monkeypatch.setattr(finalize_exports, "KIT_RENDERS", kit)
 
     assert project_inputs.non_sfx_renders(project, kit) == []
     assert add_sfx.find_latest_non_sfx_render("source", 1) is None
-    assert finalize.best_render(project) is None
+    assert finalize_exports.best_render(project) is None
