@@ -39,6 +39,10 @@ def _detect_cuts(src_video: Path, cfg: Config) -> list[float]:
          "-f", "null", "-"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
+    if proc.returncode:
+        # No cuts means one shot, so say why this clip gets a single crop.
+        log.warning("Scene detection failed for %s (exit %d); framing it as one shot",
+                    src_video.name, proc.returncode)
     # showinfo writes to stderr.
     cuts = sorted({float(m) for m in _SHOWINFO_PTS.findall(proc.stderr)})
     return [t for t in cuts if t > 0.0]

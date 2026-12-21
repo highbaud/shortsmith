@@ -350,7 +350,8 @@ def _crowd_penalty(stem: str, name: str, other_surnames: set[str] | None) -> tup
     if "cropped" not in stem and any(marker in padded for marker in GROUP_MARKERS):
         score += W_GROUP_PENALTY
         reasons.append("looks like a group photo")
-    for surname in other_surnames if other_surnames is not None else _other_person_surnames(name):
+    others = other_surnames if other_surnames is not None else _other_person_surnames(name)
+    for surname in sorted(others):  # sorted: the reason must not follow set order
         if re.search(rf"\b{re.escape(surname)}\b", stem):
             score += W_OTHER_PERSON_PENALTY
             reasons.append(f"another known person in frame ({surname})")

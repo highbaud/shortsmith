@@ -60,3 +60,10 @@ def test_empty_cut_after_overlap_is_skipped():
     )
     cfg = Config(fillers=["um", "you know"], filler_pad_seconds=0.0)
     assert _filler_cuts(words, cfg) == []
+
+
+def test_longest_phrase_wins_when_phrases_share_a_start():
+    # The phrase order used to follow set iteration, so this cut changed with the hash seed.
+    words = _words([("you", 0.0, 0.5), ("know", 1.0, 1.5), ("what", 2.0, 2.5), ("then", 3.0, 3.5)])
+    cfg = Config(fillers=["you know", "you know what"], filler_pad_seconds=0.0)
+    assert _filler_cuts(words, cfg) == [(0.0, 2.5)]

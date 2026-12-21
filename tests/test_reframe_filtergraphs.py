@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from shortsmith import gallery
+from shortsmith.config import Config
 from shortsmith.layouts import LayoutSpec
-from shortsmith.reframe import _ffmpeg_reason
+from shortsmith.reframe import _ffmpeg_reason, cut_aware
 from shortsmith.reframe.cut_aware import _cut_aware_filtergraph, _shot_boundaries
 from shortsmith.reframe.split_stack import _split_stack_filtergraph
 
@@ -109,3 +112,32 @@ def test_ffmpeg_reason_replaces_undecodable_bytes():
 def test_ffmpeg_reason_without_stderr_is_the_plain_message():
     err = subprocess.CalledProcessError(1, ["ffmpeg"])
     assert _ffmpeg_reason(err) == str(err)
+
+
+def _fake_ffmpeg(monkeypatch: pytest.MonkeyPatch, returncode: int, stderr: str) -> None:
+    monkeypatch.setattr(cut_aware, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(
+        cut_aware.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd, returncode, stdout="", stderr=stderr
+        ),
+    )
+
+
+def test_detect_cuts_reads_cut_times_and_stays_silent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _fake_ffmpeg(monkeypatch, 0, "n:0 pts_time:0 x\nn:1 pts_time:4.5 x\nn:2 pts_time:2.25 x")
+    with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
+        assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == [2.25, 4.5]
+    assert caplog.text == ""
+
+
+def test_detect_cuts_warns_when_scene_detection_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _fake_ffmpeg(monkeypatch, 1, "clip.mp4: Invalid data found when processing input")
+    with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
+        assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == []
+    assert "Scene detection failed for clip.mp4 (exit 1)" in caplog.text

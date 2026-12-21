@@ -268,7 +268,8 @@ def _filler_cuts(words: list[TranscriptWord], cfg: Config) -> list[tuple[float, 
     """
     fillers = {f.lower().strip() for f in cfg.fillers}
     single = {f for f in fillers if " " not in f}
-    multi = [f.split() for f in fillers if " " in f]
+    # Longest phrase first: `fillers` is a set, and the first match wins.
+    multi = sorted((f.split() for f in fillers if " " in f), key=len, reverse=True)
 
     cuts: list[tuple[float, float]] = []
     n = len(words)
