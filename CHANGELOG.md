@@ -46,6 +46,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- The align and enhance batch workers and the page capture now stop their whole process
+  tree on a timeout. Before, only `uv` or `node` was stopped, so the Python worker or
+  Chrome could keep running, and the worker could keep the GPU.
+- Two sound-effect cues for the same slot within 80 ms now collapse to one even when a
+  cue for another slot falls between them.
+- `add_sfx` continues when one clip's mix fails: the clip is counted as failed and its
+  temp file is removed. Before, the error stopped the batch.
+- Reframe and caption-band code release the video capture when a step fails.
+- `scripts/make_thumbnails.py` removes its temp files when ffmpeg fails. The deliverable
+  is left as it was.
 - A word that ends exactly at a segment end is kept. Float rounding could rebuild the
   segment end one step too low, which dropped the word from captions and made
   `plan_cleaning` fail with `zip() argument 2 is longer than argument 1`. The rule now
