@@ -22,8 +22,11 @@ NO_DEADLINE = {
 
 # Tools that start their own child processes: a timeout must stop the whole tree.
 TREE_COMMANDS = {
+    ("shortsmith/align.py", "_run_whisperx_batch"),
+    ("shortsmith/enhance_audio.py", "_run_clearvoice_batch"),
     ("shortsmith/rendering/hyperframes.py", "render_project"),
     ("shortsmith/rendering/render_remotion/__init__.py", "_run_remotion"),
+    ("shortsmith/rendering/source_capture.py", "capture_page"),
     ("shortsmith/rendering/source_discovery.py", "_grok_process"),
     ("scripts/smoke_test.py", "main"),
 }

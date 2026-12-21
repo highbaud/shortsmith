@@ -10,8 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from shortsmith import enhance_audio
+from shortsmith import _process, enhance_audio
+from shortsmith._process import CLIP_TIMEOUT_S
 from shortsmith.config import Config
+
+REAL_RUN_TREE = _process.run_tree
 
 
 def fake_voicefixer(monkeypatch: pytest.MonkeyPatch, restore: Callable) -> None:
@@ -33,6 +36,15 @@ def test_timed_out_worker_is_stopped_before_muxing(
     events = []
 
     class Worker:
+        pid = 9999
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
         def communicate(self, input=None, timeout=None):
             if input is not None:
                 events.append("wait")
@@ -45,6 +57,8 @@ def test_timed_out_worker_is_stopped_before_muxing(
         def kill(self):
             events.append("kill")
 
+    monkeypatch.setattr(_process, "run_tree", REAL_RUN_TREE)
+    monkeypatch.setattr(_process, "_kill_tree", lambda proc: proc.kill())
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Worker())
 
     def unavailable(**kwargs):
@@ -89,26 +103,24 @@ def test_primary_completion_requires_current_success_and_output(
     muxed = []
     fallback_inputs = []
 
-    class Worker:
-        returncode = 0
-
-        def communicate(self, input=None, timeout=None):
-            jobs = json.loads(input)
-            assert all(not Path(job["out"]).exists() for job in jobs)
-            Path(jobs[0]["out"]).write_bytes(b"current enhanced")
-            if second_result == "failed_partial":
-                Path(jobs[1]["out"]).write_bytes(b"partial")
-            return "\n".join(json.dumps({
-                "event": "ok" if i == 0 or second_result == "reported_missing" else "fail",
-                "in": job["in"], "out": job["out"],
-            }) for i, job in enumerate(jobs)), ""
-
     def restore(**kwargs):
         assert not Path(kwargs["output"]).exists()
         fallback_inputs.append(Path(kwargs["input"]).name)
         Path(kwargs["output"]).write_bytes(b"fallback enhanced")
 
-    def ffmpeg(command, **kwargs):
+    def fake_run(command, **kwargs):
+        if Path(command[0]).stem.lower() == "uv":
+            assert kwargs["timeout"] == CLIP_TIMEOUT_S
+            jobs = json.loads(kwargs["input"])
+            assert all(not Path(job["out"]).exists() for job in jobs)
+            Path(jobs[0]["out"]).write_bytes(b"current enhanced")
+            if second_result == "failed_partial":
+                Path(jobs[1]["out"]).write_bytes(b"partial")
+            stdout = "\n".join(json.dumps({
+                "event": "ok" if i == 0 or second_result == "reported_missing" else "fail",
+                "in": job["in"], "out": job["out"],
+            }) for i, job in enumerate(jobs))
+            return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
         if "-vn" not in command:
             inputs = [command[i + 1] for i, value in enumerate(command) if value == "-i"]
             muxed.append(Path(inputs[1]).read_bytes())
@@ -116,8 +128,7 @@ def test_primary_completion_requires_current_success_and_output(
         return subprocess.CompletedProcess(command, 0)
 
     fake_voicefixer(monkeypatch, restore)
-    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Worker())
-    monkeypatch.setattr(subprocess, "run", ffmpeg)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     manifests = [{"rank": rank, "raw_path": str(tmp_path / f"raw-{rank}.mp4"),
                   "editor_note": f"keep-{rank}"} for rank in (7, 2)]
 

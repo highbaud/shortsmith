@@ -105,18 +105,21 @@ def run_tree(
     command: Sequence[str],
     *,
     timeout: float,
+    input: str | bytes | None = None,
     capture_output: bool = False,
     check: bool = False,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """subprocess.run for a tool that starts its own children: a timeout stops them all."""
+    if input is not None:
+        kwargs["stdin"] = subprocess.PIPE
     if capture_output:
         kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
     if sys.platform != "win32":
         kwargs["start_new_session"] = True  # own process group, so one signal reaches the children
     with subprocess.Popen(command, **kwargs) as process:
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(input=input, timeout=timeout)
         except BaseException as exc:  # a timeout or Ctrl+C: leave nothing running
             _kill_tree(process)
             stdout, stderr = process.communicate()

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from cv2.typing import MatLike
 
-from shortsmith._process import resolve_executable
+from shortsmith._process import resolve_executable, run_command
 from shortsmith.config import REPO_ROOT
 
 HTTP_TIMEOUT = 20
@@ -368,18 +368,19 @@ def capture_page(url: str, dest: Path, *, selector: str | None = None, quote: st
             }
         )
         try:
-            result = subprocess.run(
+            result = run_command(
                 [node_command, str(REPO_ROOT / "scripts" / "capture_source.mjs")],
+                timeout=HTTP_TIMEOUT + BROWSER_TIMEOUT * 2,
+                tree=True,
                 input=payload,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 cwd=_ROOT / "remotion",
-                timeout=HTTP_TIMEOUT + BROWSER_TIMEOUT * 2,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except OSError as error:
             raise RuntimeError(f"Public page capture failed: {error}") from error
         if result.returncode or not screenshot.is_file():
             raise RuntimeError(

@@ -204,3 +204,13 @@ def test_tree_mode_stops_children_that_hold_the_output_pipes(
     assert result.returncode == 124
     assert "started" in result.stdout
     assert time.monotonic() - started < 30
+
+
+def test_tree_runner_passes_stdin_input() -> None:
+    code = "import sys; print(sys.stdin.read().upper())"
+
+    result = REAL_RUN_TREE(
+        [sys.executable, "-c", code], timeout=60, input="hello", capture_output=True, text=True
+    )
+
+    assert (result.returncode, result.stdout.strip()) == (0, "HELLO")
