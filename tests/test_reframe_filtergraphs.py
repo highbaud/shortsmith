@@ -140,4 +140,15 @@ def test_detect_cuts_warns_when_scene_detection_fails(
     _fake_ffmpeg(monkeypatch, 1, "clip.mp4: Invalid data found when processing input")
     with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
         assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == []
-    assert "Scene detection failed for clip.mp4 (exit 1)" in caplog.text
+    assert "Scene detection failed for clip.mp4 (exit 1); using the 0 cut(s) it reported" in (
+        caplog.text
+    )
+
+
+def test_detect_cuts_keeps_cuts_printed_before_ffmpeg_failed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _fake_ffmpeg(monkeypatch, 1, "n:0 pts_time:3 x\nn:1 pts_time:1.5 x\nbroken")
+    with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
+        assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == [1.5, 3.0]
+    assert "using the 2 cut(s) it reported" in caplog.text
