@@ -96,9 +96,9 @@ def test_word_pauses_uses_source_deadline_and_timeout_is_unmeasured(
 
 def test_sfx_deadlines(seen: list[float], tmp_path: Path) -> None:
     final = tmp_path / "f.mp4"
-    assert sfx.apply_sfx(final, [], {}, tmp_path / "o.mp4", Config()) is True
+    assert sfx.apply_sfx(final, [], {}, tmp_path / "o.mp4", Config()) is None
     event = sfx.SfxEvent(t=1.0, slot="whoosh", gain=1.0)
     sfx_file = tmp_path / "w.wav"
-    assert sfx.apply_sfx(final, [event], {"whoosh": [sfx_file]}, tmp_path / "o.mp4", Config()) is True
-    assert sfx.apply_sfx(final, [event], {}, tmp_path / "o.mp4", Config()) is True
+    assert sfx.apply_sfx(final, [event], {"whoosh": [sfx_file]}, tmp_path / "o.mp4", Config()) is None
+    assert sfx.apply_sfx(final, [event], {}, tmp_path / "o.mp4", Config()) is None
     assert seen == [CLIP_TIMEOUT_S] * 3

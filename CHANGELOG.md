@@ -19,6 +19,13 @@ All notable changes to this project will be documented in this file.
   copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
   lines now carry the module name (`[shortsmith.rendering.finalize]`,
   `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
+- Tool failures have one contract. A function that runs one tool returns nothing on
+  success and raises on failure: `sfx.apply_sfx` and `batch._run_pipeline` now raise
+  `shortsmith._process.CommandFailed` where they returned `False`. The code that owns
+  one unit of batch work (`add_sfx._mix_clip`, the finalize SFX step, `batch.run_batch`,
+  `hyperframes.render_project`) catches, logs once, and reports a status, as before.
+  A failed SFX mix is now one log line from the caller, with the ffmpeg stderr tail,
+  in place of a line from `shortsmith.sfx`.
 - Progress and warning lines in `shortsmith/rendering` go to module loggers in place of
   `print`: `broll_assets.py`, `gen_broll.py`, `apply_remotion.py`, `source_broll.py`,
   and the `render_remotion` package. They now appear on stderr with the standard log

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from shortsmith._process import CLIP_TIMEOUT_S
+from shortsmith._process import CLIP_TIMEOUT_S, CommandFailed
 from shortsmith.config import Config
 from shortsmith.rendering import finalize, finalize_exports
 
@@ -64,9 +64,9 @@ def test_unmixed_result_removes_temp_file_and_holds_export(
     _manifest(library)
     monkeypatch.setattr(finalize, "_probe_duration", lambda _path: 10.0)
 
-    def no_mix(_final, _events, _map, tmp: Path, _cfg) -> bool:
+    def no_mix(_final, _events, _map, tmp: Path, _cfg) -> None:
         tmp.write_bytes(b"partial")
-        return False
+        raise CommandFailed("SFX mix failed for final_remotion.mp4: boom")
 
     monkeypatch.setattr(finalize.sfx, "apply_sfx", no_mix)
     with pytest.raises(RuntimeError, match=r"^SFX failed for: source/short-01-current\."):
@@ -82,9 +82,8 @@ def test_successful_mix_replaces_final_sfx(library: dict, monkeypatch: pytest.Mo
     _manifest(library)
     monkeypatch.setattr(finalize, "_probe_duration", lambda _path: 10.0)
 
-    def mix(_final, _events, _map, tmp: Path, _cfg) -> bool:
+    def mix(_final, _events, _map, tmp: Path, _cfg) -> None:
         tmp.write_bytes(b"mixed")
-        return True
 
     monkeypatch.setattr(finalize.sfx, "apply_sfx", mix)
     assert finalize.phase1_sfx(Config(), {}) == 1

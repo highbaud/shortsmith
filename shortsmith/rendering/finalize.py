@@ -175,17 +175,14 @@ def _mix_clip_sfx(cfg: Config, sfx_map: dict[str, list[Path]], work_name: str, c
     rdir.mkdir(parents=True, exist_ok=True)
     tmp, out = rdir / "_sfx_tmp.mp4", rdir / "final_sfx.mp4"
     try:
-        mixed = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
-        if mixed:
-            tmp.replace(out)
+        sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
+        tmp.replace(out)
     except (OSError, subprocess.SubprocessError) as exc:
         log.error("  SFX failed for %s: %s", proj.name, exc)
-        mixed = False
-    if mixed:
-        return "ok"
-    finalize_exports.hold_project_export(work_name, proj.name)
-    tmp.unlink(missing_ok=True)
-    return "failed"
+        finalize_exports.hold_project_export(work_name, proj.name)
+        tmp.unlink(missing_ok=True)
+        return "failed"
+    return "ok"
 
 
 def phase1_sfx(cfg: Config, sfx_map: dict[str, list[Path]], slugs: set[str] | None = None) -> int:

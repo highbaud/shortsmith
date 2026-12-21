@@ -120,15 +120,13 @@ def _mix_clip(final: Path, proj: Path, events: list[sfx.SfxEvent], sfx_map: dict
     out = final if (overwrite and final.parent == rdir) else rdir / "final_sfx.mp4"
     tmp = rdir / "_sfx_tmp.mp4"
     try:
-        ok = sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
-        if ok:
-            tmp.replace(out)
+        sfx.apply_sfx(final, events, sfx_map, tmp, cfg)
+        tmp.replace(out)
     except (OSError, subprocess.SubprocessError) as exc:
         log.error("SFX failed for %s: %s", proj.name, exc)
-        ok = False
-    if not ok:
         tmp.unlink(missing_ok=True)
-    return ok, out
+        return False, out
+    return True, out
 
 
 def _add_sfx_to_clip(wd: Path, clip: ClipSpec, words_by_rank: dict[int, str | None],

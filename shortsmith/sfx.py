@@ -30,7 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
+from ._process import CLIP_TIMEOUT_S, CommandFailed, resolve_executable, run_command
 from .config import SFX_DIR, Config
 from .names import word_text
 from .records import ClipCallout, ClipSpec, TranscriptWord
@@ -231,9 +231,10 @@ def plan_events(clip: ClipSpec, words: Sequence[TranscriptWord], sfx_map: dict[s
 
 
 def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[Path]],
-              out_mp4: Path, cfg: Config) -> bool:
-    """Mix the planned events over final_mp4's audio -> out_mp4. Returns True
-    on success. If there are no events, copies the input through unchanged.
+              out_mp4: Path, cfg: Config) -> None:
+    """Mix the planned events over final_mp4's audio -> out_mp4. If there are no
+    events, copies the input through unchanged. Raises on failure: CommandFailed
+    for a failed mix, CalledProcessError for a failed copy. The caller logs it.
 
     When a slot has multiple variant files, successive uses of that slot rotate
     through the variants so repeated swipes don't sound identical.
@@ -266,7 +267,7 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
         run_command([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
                      "-movflags", "+faststart", str(out_mp4)],
                     timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
-        return True
+        return
     mix = (
         "".join(mix_labels)
         + f"amix=inputs={n}:normalize=0:dropout_transition=0,"
@@ -284,6 +285,4 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
     proc = run_command(cmd, timeout=CLIP_TIMEOUT_S, capture_output=True, text=True,
                        encoding="utf-8")
     if proc.returncode != 0:
-        log.error("SFX mix failed for %s: %s", final_mp4.name, (proc.stderr or "")[-400:])
-        return False
-    return True
+        raise CommandFailed(f"SFX mix failed for {final_mp4.name}: {(proc.stderr or '')[-400:]}")

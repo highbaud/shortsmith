@@ -16,7 +16,11 @@ FONT_MARKER = "assets/fonts/BebasNeue-Regular.woff2"
 
 
 def render_project(project_dir: Path, kit_root: Path, logger: logging.Logger) -> bool:
-    """Render with the pinned CLI, accepting either supported output layout."""
+    """Render with the pinned CLI, accepting either supported output layout.
+
+    Owns one unit of batch work, so it never raises: each failure is logged here
+    with its reason and reported as False. Its callers count failures per project.
+    """
     try:
         project_dir, kit_root = project_dir.resolve(), kit_root.resolve()
         if not project_dir.is_dir() or not (project_dir / "index.html").is_file():
