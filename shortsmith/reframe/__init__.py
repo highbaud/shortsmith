@@ -41,7 +41,7 @@ from pathlib import Path
 
 from ..config import Config
 from ..records import ClipManifest, current_media
-from ._ffmpeg import _ffmpeg_center_crop
+from ._ffmpeg import ffmpeg_center_crop
 from .cut_aware import reframe_one_cut_aware
 from .split_stack import reframe_one_split_stack
 from .static import reframe_one
@@ -92,7 +92,7 @@ def reframe_all(
             log.warning("Reframe failed for clip %d (%s); using center crop",
                         rank, _ffmpeg_reason(e))
             try:
-                _ffmpeg_center_crop(src, out)
+                ffmpeg_center_crop(src, out)
             except Exception as e2:  # noqa: BLE001
                 # The center crop is the last resort, so a failure here is this
                 # clip's failure, not the batch's: leave vertical_path unset and

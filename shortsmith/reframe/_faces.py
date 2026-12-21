@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 Detection = tuple[float, float, float, float]
 
 
-def _open_capture(src_video: Path):
+def open_capture(src_video: Path):
     import cv2  # lazy import
 
     if not src_video.exists():
@@ -25,7 +25,7 @@ def _open_capture(src_video: Path):
     return cap
 
 
-def _sample_faces(cap, detector, cfg: Config,
+def sample_faces(cap, detector, cfg: Config,
                   start_frame: int = 0, end_frame: int | None = None) -> list[Detection]:
     """Run YuNet over [start_frame, end_frame) and return the most-confident
     face per sampled frame as (cx, cy, h, score)."""
@@ -55,7 +55,7 @@ def _sample_faces(cap, detector, cfg: Config,
     return raw
 
 
-def _filter_detections(raw: list[Detection], src_w: int, src_h: int,
+def filter_detections(raw: list[Detection], src_w: int, src_h: int,
                        cfg: Config, label: str = "") -> list[Detection]:
     """Robust filtering: absolute-height floor -> biggest-face-wins ->
     IQR outlier rejection -> small-set fallback. Returns the set to take the
@@ -103,7 +103,7 @@ def _filter_detections(raw: list[Detection], src_w: int, src_h: int,
     return used
 
 
-def _median_face(used: list[Detection]) -> tuple[float, float, float]:
+def median_face(used: list[Detection]) -> tuple[float, float, float]:
     """Median (center-x, center-y, height) of a filtered detection set.
 
     The median is what keeps a stray misfire from dragging the crop; taking it
@@ -115,7 +115,7 @@ def _median_face(used: list[Detection]) -> tuple[float, float, float]:
             statistics.median(d[2] for d in used))
 
 
-def _crop_geom(avg_face_x: float, avg_face_y: float, avg_face_h: float,
+def crop_geom(avg_face_x: float, avg_face_y: float, avg_face_h: float,
                src_w: int, src_h: int, cfg: Config) -> tuple[int, int, int, int]:
     """Compute (crop_w, crop_h, crop_x, crop_y) ints placing the face at the
     configured target position/height in the 1080x1920 output, clamped to the
@@ -146,7 +146,7 @@ def _crop_geom(avg_face_x: float, avg_face_y: float, avg_face_h: float,
             int(round(crop_x)), int(round(crop_y)))
 
 
-def _center_crop_geom(src_w: int, src_h: int) -> tuple[int, int, int, int]:
+def center_crop_geom(src_w: int, src_h: int) -> tuple[int, int, int, int]:
     """Numeric 9:16 center-crop tuple (fallback when no face is found)."""
     cw = int(round(src_h * 9.0 / 16.0))
     cw = min(cw, src_w)

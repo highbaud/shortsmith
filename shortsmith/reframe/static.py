@@ -5,8 +5,8 @@ import logging
 from pathlib import Path
 
 from ..config import Config
-from ._faces import _crop_geom, _filter_detections, _median_face, _open_capture, _sample_faces
-from ._ffmpeg import _ffmpeg_center_crop, _run_ffmpeg_vf
+from ._faces import crop_geom, filter_detections, median_face, open_capture, sample_faces
+from ._ffmpeg import ffmpeg_center_crop, run_ffmpeg_vf
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ def reframe_one(src_video: Path, out_video: Path, cfg: Config) -> None:
 
     import cv2  # lazy import
 
-    cap = _open_capture(src_video)
+    cap = open_capture(src_video)
     src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     if src_w == 0 or src_h == 0:
@@ -34,21 +34,21 @@ def reframe_one(src_video: Path, out_video: Path, cfg: Config) -> None:
         str(cfg.yunet_model_path), "", (src_w, src_h),
         cfg.yunet_score_threshold, 0.3, 5000,
     )
-    raw = _sample_faces(cap, detector, cfg)
+    raw = sample_faces(cap, detector, cfg)
     cap.release()
 
     if not raw:
         log.warning("No faces detected in %s; using center crop", src_video.name)
-        _ffmpeg_center_crop(src_video, out_video)
+        ffmpeg_center_crop(src_video, out_video)
         return
 
-    used = _filter_detections(raw, src_w, src_h, cfg, label=src_video.name)
-    avg_x, avg_y, avg_h = _median_face(used)
-    cw, ch, cx, cy = _crop_geom(avg_x, avg_y, avg_h, src_w, src_h, cfg)
+    used = filter_detections(raw, src_w, src_h, cfg, label=src_video.name)
+    avg_x, avg_y, avg_h = median_face(used)
+    cw, ch, cx, cy = crop_geom(avg_x, avg_y, avg_h, src_w, src_h, cfg)
 
     log.info("Reframe %s: %d raw -> %d filt, src face=(%.0f,%.0f,h=%.0f) "
              "crop=(%d,%d,%dx%d)", src_video.name, len(raw), len(used),
              avg_x, avg_y, avg_h, cx, cy, cw, ch)
 
     vf = f"crop={cw}:{ch}:{cx}:{cy},scale=1080:1920:flags=lanczos"
-    _run_ffmpeg_vf(src_video, out_video, vf)
+    run_ffmpeg_vf(src_video, out_video, vf)

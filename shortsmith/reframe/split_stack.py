@@ -8,8 +8,8 @@ from .. import gallery
 from ..config import Config
 from ..layouts import LayoutSpec, load_preset
 from ..records import CaptionBand
-from ._faces import Detection, _filter_detections, _median_face, _open_capture
-from ._ffmpeg import _run_ffmpeg_filter_complex
+from ._faces import Detection, filter_detections, median_face, open_capture
+from ._ffmpeg import run_ffmpeg_filter_complex
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ def _grab_gray_frame(src_video: Path, at_frac: float = 0.5):
     """Decode one frame from `at_frac` through the clip as grayscale."""
     import cv2  # lazy import
 
-    cap = _open_capture(src_video)
+    cap = open_capture(src_video)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     if total > 0:
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * at_frac))
@@ -53,7 +53,7 @@ def _sample_faces_in_tiles(
     # motion-tracking path needs.
     sample = max(1, sample_every or cfg.reframe_sample_every * 4)
 
-    cap = _open_capture(src_video)
+    cap = open_capture(src_video)
     out: list[list[Detection]] = [[] for _ in tiles]
     idx = 0
     while True:
@@ -166,9 +166,9 @@ def _split_stack_crops(
         if not raw:
             medians.append(None)
             continue
-        used = _filter_detections(raw, tiles[i].w, tiles[i].h, cfg,
+        used = filter_detections(raw, tiles[i].w, tiles[i].h, cfg,
                                   label=f"{label} tile{i}")
-        mx, my, mh = _median_face(used)
+        mx, my, mh = median_face(used)
         medians.append((mx, my, mh))
         naturals.append(mh / max(1.0, float(min(tiles[i].w, tiles[i].h))))
 
@@ -232,7 +232,7 @@ def reframe_one_split_stack(
              src_video.name, spec.name, [(t.w, t.h) for t in tiles], target,
              [(c.w, c.x, c.y) for c in crops], layout.caption_band)
 
-    _run_ffmpeg_filter_complex(
+    run_ffmpeg_filter_complex(
         src_video, out_video, _split_stack_filtergraph(crops, layout, spec))
 
     return layout.caption_band

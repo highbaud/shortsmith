@@ -14,7 +14,7 @@ _MUX_ARGS = ["-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart"]
 _ENCODE_ARGS = [*_X264_ARGS, "-g", "30", "-keyint_min", "30", *_MUX_ARGS]
 
 
-def _run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
+def run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
     subprocess.run(
         [resolve_executable("ffmpeg"), "-y", "-i", str(src_video), "-vf", vf,
          *_ENCODE_ARGS, str(out_video)],
@@ -22,7 +22,7 @@ def _run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
     )
 
 
-def _run_ffmpeg_filter_complex(src_video: Path, out_video: Path,
+def run_ffmpeg_filter_complex(src_video: Path, out_video: Path,
                                filtergraph: str) -> None:
     """Encode the filtergraph's [outv] beside the source's own audio.
 
@@ -39,7 +39,7 @@ def _run_ffmpeg_filter_complex(src_video: Path, out_video: Path,
     )
 
 
-def _ffmpeg_center_crop(src_video: Path, out_video: Path) -> None:
+def ffmpeg_center_crop(src_video: Path, out_video: Path) -> None:
     """Dumb fallback: center-crop 9:16 strip."""
     subprocess.run(
         [resolve_executable("ffmpeg"), "-y", "-i", str(src_video),

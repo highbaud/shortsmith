@@ -10,14 +10,14 @@ from .._media import probe_duration
 from .._process import resolve_executable
 from ..config import Config
 from ._faces import (
-    _center_crop_geom,
-    _crop_geom,
-    _filter_detections,
-    _median_face,
-    _open_capture,
-    _sample_faces,
+    center_crop_geom,
+    crop_geom,
+    filter_detections,
+    median_face,
+    open_capture,
+    sample_faces,
 )
-from ._ffmpeg import _run_ffmpeg_filter_complex
+from ._ffmpeg import run_ffmpeg_filter_complex
 from .static import reframe_one
 
 log = logging.getLogger(__name__)
@@ -81,15 +81,15 @@ def _per_shot_crops(cap, detector, shots: list[tuple[float, float]], fps: float,
     """
     crops: list[tuple[int, int, int, int]] = []
     for (a, b) in shots:
-        raw = _sample_faces(cap, detector, cfg,
+        raw = sample_faces(cap, detector, cfg,
                             start_frame=int(round(a * fps)),
                             end_frame=int(round(b * fps)))
         if raw:
-            used = _filter_detections(raw, src_w, src_h, cfg)
-            avg_x, avg_y, avg_h = _median_face(used)
-            crops.append(_crop_geom(avg_x, avg_y, avg_h, src_w, src_h, cfg))
+            used = filter_detections(raw, src_w, src_h, cfg)
+            avg_x, avg_y, avg_h = median_face(used)
+            crops.append(crop_geom(avg_x, avg_y, avg_h, src_w, src_h, cfg))
         else:
-            crops.append(_center_crop_geom(src_w, src_h))
+            crops.append(center_crop_geom(src_w, src_h))
     return crops
 
 
@@ -127,7 +127,7 @@ def reframe_one_cut_aware(src_video: Path, out_video: Path, cfg: Config) -> None
 
     import cv2  # lazy import
 
-    cap = _open_capture(src_video)
+    cap = open_capture(src_video)
     src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -159,5 +159,5 @@ def reframe_one_cut_aware(src_video: Path, out_video: Path, cfg: Config) -> None
     log.info("Cut-aware %s: %d cuts -> %d shots, per-shot crops computed",
              src_video.name, len(cuts), len(shots))
 
-    _run_ffmpeg_filter_complex(src_video, out_video,
+    run_ffmpeg_filter_complex(src_video, out_video,
                                _cut_aware_filtergraph(shots, crops))
