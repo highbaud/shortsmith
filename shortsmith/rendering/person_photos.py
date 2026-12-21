@@ -340,6 +340,24 @@ def _other_person_surnames(name: str) -> set[str]:
     return others
 
 
+def _crowd_penalty(stem: str, name: str, other_surnames: set[str] | None) -> tuple[int, list[str]]:
+    """Penalty and reasons for a filename that likely shows someone besides `name`."""
+    score = 0
+    reasons: list[str] = []
+    # "(cropped)" is a Commons convention for a derivative cropped to the
+    # subject, so a two-name title with that suffix is a solo shot after all.
+    padded = f" {stem} "
+    if "cropped" not in stem and any(marker in padded for marker in GROUP_MARKERS):
+        score += W_GROUP_PENALTY
+        reasons.append("looks like a group photo")
+    for surname in other_surnames if other_surnames is not None else _other_person_surnames(name):
+        if re.search(rf"\b{re.escape(surname)}\b", stem):
+            score += W_OTHER_PERSON_PENALTY
+            reasons.append(f"another known person in frame ({surname})")
+            break
+    return score, reasons
+
+
 def score_candidate(
     title: str, origin: str, width: int, name: str, other_surnames: set[str] | None = None
 ) -> tuple[int, tuple[str, ...]]:
@@ -375,19 +393,8 @@ def score_candidate(
     if width >= GOOD_WIDTH:
         score += W_GOOD_WIDTH
 
-    # "(cropped)" is a Commons convention for a derivative cropped to the
-    # subject, so a two-name title with that suffix is a solo shot after all.
-    padded = f" {stem} "
-    if "cropped" not in stem and any(marker in padded for marker in GROUP_MARKERS):
-        score += W_GROUP_PENALTY
-        reasons.append("looks like a group photo")
-    for surname in other_surnames if other_surnames is not None else _other_person_surnames(name):
-        if re.search(rf"\b{re.escape(surname)}\b", stem):
-            score += W_OTHER_PERSON_PENALTY
-            reasons.append(f"another known person in frame ({surname})")
-            break
-
-    return (score, tuple(reasons))
+    penalty, crowd = _crowd_penalty(stem, name, other_surnames)
+    return (score + penalty, tuple(reasons + crowd))
 
 
 def rank_candidates(fetch: Fetch, identity: Identity, name: str) -> list[Candidate]:

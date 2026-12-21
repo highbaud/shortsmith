@@ -47,6 +47,23 @@ def _cache_path_for(url: str) -> Path:
     return _CACHE_DIR / f"{h}{ext}"
 
 
+def _read_cache(cache_path: Path) -> bytes | None:
+    if not cache_path.exists() or os.environ.get("SHORTSMITH_BROLL_NOCACHE"):
+        return None
+    try:
+        return cache_path.read_bytes()
+    except OSError:
+        return None  # The caller refetches.
+
+
+def _write_cache(cache_path: Path, data: bytes) -> None:
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(cache_path, data)
+    except OSError:
+        pass  # cache write is best-effort
+
+
 def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
     """Best-effort HTTP GET with on-disk cache, polite throttle, and retry.
 
@@ -64,11 +81,9 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
 
     # 1. Local cache hit.
     cache_path = _cache_path_for(url)
-    if cache_path.exists() and not os.environ.get("SHORTSMITH_BROLL_NOCACHE"):
-        try:
-            return cache_path.read_bytes()
-        except OSError:
-            pass  # Fall through to refetch.
+    cached = _read_cache(cache_path)
+    if cached is not None:
+        return cached
 
     # 2. Offline mode — never hit the network.
     if os.environ.get("SHORTSMITH_BROLL_OFFLINE"):
@@ -87,11 +102,7 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
                 if r.status == 200:
                     data = r.read()
                     _LAST_FETCH_AT = time.monotonic()
-                    try:
-                        cache_path.parent.mkdir(parents=True, exist_ok=True)
-                        atomic_write(cache_path, data)
-                    except OSError:
-                        pass  # cache write is best-effort
+                    _write_cache(cache_path, data)
                     return data
         except urllib.error.HTTPError as e:
             if e.code in (429, 503) and attempt < max_retries - 1:
@@ -226,6 +237,14 @@ def _cached_person_photos(slug: str) -> list[Path]:
     return _image_hits(PEOPLE_DIR, slug)
 
 
+def _clear_stale_photos(slug: str, keep: Path) -> None:
+    """Delete this person's cached photos other than `keep`. A leftover with another
+    extension would sort first in the cache glob and silently undo --fresh-photo."""
+    for stale in _cached_person_photos(slug):
+        if stale != keep:
+            stale.unlink(missing_ok=True)
+
+
 def _download_person(
     name: str, out_dir: Path, seed: int | None = None, role_hint: str = "", fresh: bool = False
 ) -> str | None:
@@ -265,13 +284,7 @@ def _download_person(
             if raw and _is_usable_photo(raw):
                 PEOPLE_DIR.mkdir(parents=True, exist_ok=True)
                 cached = PEOPLE_DIR / f"{slug}{wikidata.file_extension(cand.title)}"
-                # Clear any prior photo for this person first. A re-pick with a
-                # different extension would otherwise leave both files, and the
-                # cache lookup, which globs and takes the first, would keep
-                # serving the stale one, silently undoing --fresh-photo.
-                for stale in _cached_person_photos(slug):
-                    if stale != cached:
-                        stale.unlink(missing_ok=True)
+                _clear_stale_photos(slug, cached)
                 atomic_write(cached, raw)
                 _record_manifest(
                     name,

@@ -170,13 +170,28 @@ def _load_provenance_records(short_dir: Path, transcript: str) -> list[dict]:
         return []
 
 
-def _validated_cached_slide(record: dict, short_dir: Path) -> dict:
-    slide = record["slide"]
+def _check_cached_file(record: dict, slide: dict, short_dir: Path) -> None:
     path = (short_dir / slide["src"]).resolve()
     if not path.is_relative_to(short_dir.resolve()) or not path.is_file() or not _raster(path):
         raise ValueError("Cached source file is missing or outside the project")
     if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
         raise ValueError("Cached source file changed since verification")
+
+
+def _has_official_proof(proof: dict) -> bool:
+    names = proof.get("entity_names")
+    return (
+        bool(proof.get("context_anchor"))
+        and isinstance(proof.get("context_quote"), str)
+        and isinstance(names, list)
+        and bool(names)
+        and all(isinstance(name, str) and name for name in names)
+    )
+
+
+def _validated_cached_slide(record: dict, short_dir: Path) -> dict:
+    slide = record["slide"]
+    _check_cached_file(record, slide, short_dir)
     if (
         slide.get("source_kind") not in KINDS
         or slide.get("provenance", {}).get("verified") is not True
@@ -184,17 +199,10 @@ def _validated_cached_slide(record: dict, short_dir: Path) -> dict:
         raise ValueError("Cached source has no verification evidence")
     if slide.get("type") != "image" or not slide.get("source_url") or not slide.get("source_label"):
         raise ValueError("Cached source is missing its original attribution")
-    if slide.get("source_kind") in {"press", "images"}:
-        proof = slide["provenance"]
-        names = proof.get("entity_names")
-        if (
-            not proof.get("context_anchor")
-            or not isinstance(proof.get("context_quote"), str)
-            or not isinstance(names, list)
-            or not names
-            or any(not isinstance(name, str) or not name for name in names)
-        ):
-            raise ValueError("Cached official source needs current subject/claim verification")
+    if slide.get("source_kind") in {"press", "images"} and not _has_official_proof(
+        slide["provenance"]
+    ):
+        raise ValueError("Cached official source needs current subject/claim verification")
     return dict(slide)
 
 
@@ -233,14 +241,42 @@ def _discover(
     return items + found, stages
 
 
+def _offline_requested() -> bool:
+    return os.environ.get("SHORTSMITH_BROLL_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
+
+
+def _retry_when(item: dict) -> str | None:
+    retry_when = item.get("retry_when")
+    if retry_when is None and item.get("stage") in {"web discovery", "X discovery"}:
+        missing_key = "ANTHROPIC_API_KEY is not set" in item.get("reason", "")
+        return "web available" if missing_key else "online"
+    return retry_when
+
+
+def _skipped_item_needs_retry(item: object, enabled: frozenset[str]) -> bool:
+    if not isinstance(item, dict):
+        return True
+    if item.get("status") != "skipped":
+        return False
+    stage = item.get("stage")
+    default_kinds = (
+        list(enabled - {"tweets"})
+        if stage == "web discovery"
+        else ["tweets"]
+        if stage == "X discovery"
+        else []
+    )
+    if not enabled.intersection(item.get("kinds", default_kinds)):
+        return False
+    retry_when = _retry_when(item)
+    return retry_when == "online" or (
+        retry_when == "web available" and bool(os.environ.get("ANTHROPIC_API_KEY"))
+    )
+
+
 def should_retry(short_dir: Path, enabled: frozenset[str]) -> bool:
     """Retry incomplete requested work after recovery; leave complete searches cached."""
-    if not enabled or os.environ.get("SHORTSMITH_BROLL_OFFLINE", "").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }:
+    if not enabled or _offline_requested():
         return False
     try:
         review = json.loads((short_dir / REVIEW).read_text(encoding="utf-8"))
@@ -248,40 +284,12 @@ def should_retry(short_dir: Path, enabled: frozenset[str]) -> bool:
             not isinstance(review, dict)
             or review.get("version") != 1
             or not isinstance(review.get("items"), list)
+            or review.get("offline")
         ):
             return True
-        if review.get("offline"):
-            return True
-        for item in review.get("items", []):
-            if not isinstance(item, dict):
-                return True
-            if item.get("status") != "skipped":
-                continue
-            stage = item.get("stage")
-            kinds = item.get(
-                "kinds",
-                list(enabled - {"tweets"})
-                if stage == "web discovery"
-                else ["tweets"]
-                if stage == "X discovery"
-                else [],
-            )
-            if not enabled.intersection(kinds):
-                continue
-            retry_when = item.get("retry_when")
-            if retry_when is None and stage in {"web discovery", "X discovery"}:
-                retry_when = (
-                    "web available"
-                    if "ANTHROPIC_API_KEY is not set" in item.get("reason", "")
-                    else "online"
-                )
-            if retry_when == "online" or (
-                retry_when == "web available" and os.environ.get("ANTHROPIC_API_KEY")
-            ):
-                return True
+        return any(_skipped_item_needs_retry(item, enabled) for item in review["items"])
     except (OSError, ValueError, AttributeError, TypeError):
         return True  # There is no evidence that the enabled source stages completed.
-    return False
 
 
 def record_no_free_gaps(short_dir: Path) -> None:
@@ -331,6 +339,80 @@ def _resolve_source_slide(item: dict, short_dir: Path, timing: tuple[float, floa
     }
 
 
+def _is_candidate(record: object) -> bool:
+    return isinstance(record, dict) and isinstance(record.get("candidate"), dict)
+
+
+def _overlaps_slide(timing: tuple[float, float], slides: list[dict]) -> bool:
+    return any(timing[0] < s["end"] and timing[1] > s["start"] for s in slides)
+
+
+def _check_candidate(item: object, enabled: frozenset[str]) -> None:
+    if not isinstance(item, dict) or item.get("kind") not in enabled:
+        raise ValueError("Invalid discovered source candidate")
+    if item.get("_discovery_error"):
+        raise ValueError(item["_discovery_error"])
+
+
+def _cached_or_resolved_slide(
+    item: dict,
+    cached: dict[str, dict],
+    short_dir: Path,
+    timing: tuple[float, float],
+    words: Sequence[TranscriptWord],
+    offline: bool,
+) -> dict:
+    key = _key(item)
+    if key not in cached:
+        if offline:
+            raise ValueError("Offline: no verified local source cache")
+        return _resolve_source_slide(item, short_dir, timing, words)
+    try:
+        slide = _validated_cached_slide(cached[key], short_dir)
+    except ValueError:
+        if offline:
+            raise
+        return _resolve_source_slide(item, short_dir, timing, words)
+    if item["kind"] in {"press", "images"}:
+        proof = slide["provenance"]
+        source_evidence.validate_claim_anchor(
+            item, proof["context_quote"], proof["entity_names"], words, timing
+        )
+    return {**slide, "start": timing[0], "end": timing[1]}
+
+
+def _save_results(
+    short_dir: Path,
+    transcript: str,
+    records: list,
+    written: list[dict],
+    review: list[dict],
+    offline: bool,
+    discovery: dict,
+) -> bool:
+    written_keys = {_key(r["candidate"]) for r in written}
+    preserved = [
+        record
+        for record in records
+        if isinstance(record, dict) and _key(record.get("candidate", {})) not in written_keys
+    ]
+    try:
+        assets = preserved + written
+        _write_json(
+            short_dir / PROVENANCE,
+            {"version": 1, "transcript_sha256": transcript, "assets": assets},
+        )
+        _write_json(
+            short_dir / REVIEW,
+            {"version": 1, "offline": offline, "items": review, "transcript_sha256": transcript,
+             "discovery_version": 1, "discovery": discovery},
+        )
+    except OSError as exc:
+        log.warning("Source B-roll provenance could not be saved: %s", exc)
+        return False
+    return True
+
+
 def generate(
     short_dir: Path,
     words: Sequence[TranscriptWord],
@@ -356,70 +438,37 @@ def generate(
         return []
     transcript = source_evidence.transcript_digest(words)
     records = _load_provenance_records(short_dir, transcript)
-    offline = os.environ.get("SHORTSMITH_BROLL_OFFLINE", "").lower() in {"1", "true", "yes", "on"}
+    offline = _offline_requested()
     review: list[dict] = []
     discovery = _discovery_state(short_dir, transcript)
     if not offline:
         found, discovery = _discover(words, enabled, review, discovery)
         items += found
     items += [
-        record["candidate"]
-        for record in records
-        if isinstance(record, dict)
-        and isinstance(record.get("candidate"), dict)
-        and record["candidate"].get("kind") in enabled
+        r["candidate"]
+        for r in records
+        if _is_candidate(r) and r["candidate"].get("kind") in enabled
     ]
-    cached = {
-        _key(record["candidate"]): record
-        for record in records
-        if isinstance(record, dict) and isinstance(record.get("candidate"), dict)
-    }
+    cached = {_key(r["candidate"]): r for r in records if _is_candidate(r)}
     slides: list[dict] = []
     written: list[dict] = []
     seen: set[str] = set()
     for item in items:
         try:
-            if not isinstance(item, dict) or item.get("kind") not in enabled:
-                raise ValueError("Invalid discovered source candidate")
-            if item.get("_discovery_error"):
-                raise ValueError(item["_discovery_error"])
+            _check_candidate(item, enabled)
             key = _key(item)
             if key in seen:
                 continue
             seen.add(key)
             timing = source_evidence.resolve_source_timing(item, words, gaps)
-            if any(timing[0] < s["end"] and timing[1] > s["start"] for s in slides):
+            if _overlaps_slide(timing, slides):
                 continue
-            if key in cached:
-                try:
-                    slide = _validated_cached_slide(cached[key], short_dir)
-                except ValueError:
-                    if offline:
-                        raise
-                    slide = _resolve_source_slide(item, short_dir, timing, words)
-                else:
-                    if item["kind"] in {"press", "images"}:
-                        proof = slide["provenance"]
-                        source_evidence.validate_claim_anchor(
-                            item, proof["context_quote"], proof["entity_names"], words, timing
-                        )
-                    slide = {**slide, "start": timing[0], "end": timing[1]}
-            elif offline:
-                raise ValueError("Offline: no verified local source cache")
-            else:
-                slide = _resolve_source_slide(item, short_dir, timing, words)
-            slide = {
-                **slide,
-                "provenance": {**slide["provenance"], "transcript_sha256": transcript},
-            }
+            slide = _cached_or_resolved_slide(item, cached, short_dir, timing, words, offline)
+            provenance = {**slide["provenance"], "transcript_sha256": transcript}
+            slide = {**slide, "provenance": provenance}
             slides.append(slide)
-            written.append(
-                {
-                    "candidate": item,
-                    "slide": slide,
-                    "sha256": hashlib.sha256((short_dir / slide["src"]).read_bytes()).hexdigest(),
-                }
-            )
+            digest = hashlib.sha256((short_dir / slide["src"]).read_bytes()).hexdigest()
+            written.append({"candidate": item, "slide": slide, "sha256": digest})
             if slide["provenance"].get("license_basis") in {"unknown", "user supplied"}:
                 review.append(
                     {
@@ -431,29 +480,6 @@ def generate(
         except Exception as exc:
             log.warning("Source B-roll skipped: %s", exc)
             review.append({"candidate": item, "status": "skipped", "reason": str(exc)})
-    preserved = [
-        record
-        for record in records
-        if isinstance(record, dict)
-        and _key(record.get("candidate", {})) not in {_key(r["candidate"]) for r in written}
-    ]
-    try:
-        _write_json(
-            short_dir / PROVENANCE,
-            {"version": 1, "transcript_sha256": transcript, "assets": preserved + written},
-        )
-        _write_json(
-            short_dir / REVIEW,
-            {
-                "version": 1,
-                "offline": offline,
-                "items": review,
-                "transcript_sha256": transcript,
-                "discovery_version": 1,
-                "discovery": discovery,
-            },
-        )
-    except OSError as exc:
-        log.warning("Source B-roll provenance could not be saved: %s", exc)
+    if not _save_results(short_dir, transcript, records, written, review, offline, discovery):
         return []
     return slides

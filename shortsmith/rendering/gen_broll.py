@@ -232,6 +232,21 @@ def drop_on_camera_people(slides: list[dict], speakers: list[str]) -> list[dict]
     return kept
 
 
+def _draft_slides(
+    words: Sequence[TranscriptWord], gaps: list[tuple[float, float]], cap: int, heuristic: bool
+) -> Sequence[object]:
+    """Raw slides from Claude when allowed and keyed, else from the heuristic engine."""
+    if not heuristic and os.environ.get("ANTHROPIC_API_KEY"):
+        try:
+            return _gen_claude(words, gaps)
+        except Exception as e:  # noqa: BLE001 - fall back to heuristic
+            print(f"  Claude failed ({e}); falling back to heuristic")
+            return _gen_heuristic(words, gaps, cap)
+    if not heuristic:
+        print("  ANTHROPIC_API_KEY not set; using heuristic engine")
+    return _gen_heuristic(words, gaps, cap)
+
+
 def generate(
     short_dir: Path,
     *,
@@ -254,19 +269,7 @@ def generate(
         print("  no free gaps; nothing to do")
         return None
 
-    use_claude = not heuristic and bool(os.environ.get("ANTHROPIC_API_KEY"))
-    raw: Sequence[object]
-    if use_claude:
-        try:
-            raw = _gen_claude(words, gaps)
-        except Exception as e:  # noqa: BLE001 - fall back to heuristic
-            print(f"  Claude failed ({e}); falling back to heuristic")
-            raw = _gen_heuristic(words, gaps, cap)
-    else:
-        if not heuristic:
-            print("  ANTHROPIC_API_KEY not set; using heuristic engine")
-        raw = _gen_heuristic(words, gaps, cap)
-
+    raw = _draft_slides(words, gaps, cap, heuristic)
     slides = drop_on_camera_people(_normalize(raw, gaps), on_camera_names(short_dir))[:cap]
     source_slides = []
     if enabled:

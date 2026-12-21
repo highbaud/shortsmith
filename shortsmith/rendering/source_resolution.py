@@ -36,24 +36,34 @@ def resolve_wikidata_entity(item: dict, *, place: bool = False) -> tuple[str, di
         raise ValueError("Invalid Wikidata QID")
     ids = [qid] if qid else wikidata.search_entity_ids(fetch_public_bytes, query)
     entities = wikidata.get_entities(fetch_public_bytes, ids, "claims%7Clabels%7Caliases")
-    matches = []
-    for entity_id, entity in entities.items():
-        names = [wikidata.label_of(entity)] + [
-            a.get("value", "") for a in entity.get("aliases", {}).get("en", [])
-        ]
-        if source_evidence.normalize_text(query) not in {
-            source_evidence.normalize_text(name) for name in names
-        }:
-            continue
-        claims = entity.get("claims", {})
-        if place and (not claims.get("P625") or "Q5" in wikidata.claim_values(entity, "P31")):
-            continue
-        if not place and not wikidata.claim_values(entity, "P856"):
-            continue
-        matches.append((entity_id, entity))
+    matches = [
+        (entity_id, entity)
+        for entity_id, entity in entities.items()
+        if _entity_matches(entity, query, place=place)
+    ]
     if len(matches) != 1:
         raise ValueError("Source entity is missing or ambiguous; supply its exact name and QID")
     return matches[0]
+
+
+def _entity_names(entity: dict) -> list[str]:
+    return [wikidata.label_of(entity)] + [
+        a.get("value", "") for a in entity.get("aliases", {}).get("en", [])
+    ]
+
+
+def _entity_matches(entity: dict, query: str, *, place: bool) -> bool:
+    """A place needs coordinates and is not a person; an organization needs a website."""
+    if source_evidence.normalize_text(query) not in {
+        source_evidence.normalize_text(name) for name in _entity_names(entity)
+    }:
+        return False
+    claims = entity.get("claims", {})
+    if place and (not claims.get("P625") or "Q5" in wikidata.claim_values(entity, "P31")):
+        return False
+    if not place and not wikidata.claim_values(entity, "P856"):
+        return False
+    return True
 
 
 def _host(url: str) -> str:
@@ -123,13 +133,18 @@ class _Page(HTMLParser):
             self._hidden += 1
         if tag == "meta":
             self.meta[attr.get("property") or attr.get("name") or ""] = attr.get("content") or ""
-        if tag == "link" and "canonical" in (attr.get("rel") or "").split():
-            self.canonical = attr.get("href") or ""
-        if tag == "link" and "license" in (attr.get("rel") or "").split():
-            self.license = attr.get("href") or ""
+        if tag == "link":
+            self._handle_link(attr)
         image_source = attr.get("src")
         if tag == "img" and image_source:
             self.images.append(image_source)
+
+    def _handle_link(self, attr: dict[str, str | None]) -> None:
+        rel = (attr.get("rel") or "").split()
+        if "canonical" in rel:
+            self.canonical = attr.get("href") or ""
+        if "license" in rel:
+            self.license = attr.get("href") or ""
 
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style", "noscript", "template"}:
@@ -194,9 +209,44 @@ def resolve_official_source(
     item: dict, dest: Path, words: Sequence[TranscriptWord], timing: tuple[float, float]
 ) -> dict:
     qid, entity = resolve_wikidata_entity(item)
-    names = [wikidata.label_of(entity)] + [
-        a.get("value", "") for a in entity.get("aliases", {}).get("en", [])
-    ]
+    names = _entity_names(entity)
+    _check_event_subject(item, names)
+    url = item.get("url", "")
+    official_url = _official_site(item, entity, url)
+    raw, content_type, final = source_capture.fetch_public(url)
+    if not _within_official(final, official_url) or "html" not in content_type.lower():
+        raise ValueError("Official page redirected away or is not HTML")
+    page = _Page()
+    page.feed(raw.decode("utf-8"))
+    canonical = _verified_canonical(page, final, official_url)
+    quote = item.get("quote") or item["query"]
+    _check_source_text(item, quote, names, page)
+    anchor = source_evidence.validate_claim_anchor(item, quote, names, words, timing)
+    date = page.meta.get("article:published_time") or page.meta.get("date") or ""
+    if item.get("date") and not date.startswith(item["date"]):
+        raise ValueError("Source date is absent or differs from the requested event")
+    path, image_url = _capture_official_media(item, page, final, dest, quote)
+    return {
+        "path": path,
+        "source_url": canonical,
+        "source_label": wikidata.label_of(entity),
+        "qid": qid,
+        "evidence": "Wikidata P856, same-site final/canonical URL, source text",
+        "image_url": image_url,
+        "date": date,
+        "context_anchor": anchor,
+        "context_quote": quote,
+        "entity_names": names,
+        "license": page.license or item.get("license") or "Not specified by source",
+        "license_basis": "source"
+        if page.license
+        else "user supplied"
+        if item.get("license")
+        else "unknown",
+    }
+
+
+def _check_event_subject(item: dict, names: list[str]) -> None:
     entity_words = {word for name in names for word in source_evidence.normalize_text(name).split()}
     entity_reference = item["kind"] == "images" and source_evidence.normalize_text(
         item["query"]
@@ -210,7 +260,9 @@ def resolve_official_source(
         raise ValueError(
             "Source query needs a concrete event subject beyond the source entity/announcement"
         )
-    url = item.get("url", "")
+
+
+def _official_site(item: dict, entity: dict, url: str) -> str:
     official = [
         site.replace("http://", "https://", 1) for site in wikidata.claim_values(entity, "P856")
     ]
@@ -219,60 +271,41 @@ def resolve_official_source(
     asserted = item.get("official_domain", "").lower().removeprefix("www.")
     if not domain or (asserted and asserted != domain):
         raise ValueError("Page is not on the entity's Wikidata official website")
-    raw, content_type, final = source_capture.fetch_public(url)
-    if not _within_official(final, official_url) or "html" not in content_type.lower():
-        raise ValueError("Official page redirected away or is not HTML")
-    page = _Page()
-    page.feed(raw.decode("utf-8"))
+    return official_url
+
+
+def _verified_canonical(page: _Page, final: str, official_url: str) -> str:
     canonical = urllib.parse.urljoin(final, page.canonical)
     if not page.canonical or not _within_official(canonical, official_url):
         raise ValueError("Official page lacks same-site canonical evidence")
     if _canonical_key(canonical) != _canonical_key(final):
         raise ValueError("Canonical URL points to a different page")
+    return canonical
+
+
+def _check_source_text(item: dict, quote: str, names: list[str], page: _Page) -> None:
     visible = source_evidence.normalize_text(" ".join(page.text))
-    quote = item.get("quote") or item["query"]
     if not source_evidence.contains_phrase(quote, visible) or not source_evidence.contains_phrase(
         source_evidence.identity_text(item["query"], names),
         source_evidence.identity_text(quote, names),
     ):
         raise ValueError("Official page does not contain the claimed source text")
-    anchor = source_evidence.validate_claim_anchor(item, quote, names, words, timing)
-    date = page.meta.get("article:published_time") or page.meta.get("date") or ""
-    if item.get("date") and not date.startswith(item["date"]):
-        raise ValueError("Source date is absent or differs from the requested event")
-    evidence = "Wikidata P856, same-site final/canonical URL, source text"
+
+
+def _capture_official_media(
+    item: dict, page: _Page, final: str, dest: Path, quote: str
+) -> tuple[Path, str]:
+    """Press pages are screenshotted; image sources must use an image from the page."""
     if item["kind"] == "press":
         if not re.search(r"press|news|release|media", urllib.parse.urlsplit(final).path, re.I):
             raise ValueError("Official page is not identified as a press/news release")
-        path = source_capture.capture_page(final, dest, quote=quote)
-        image_url = ""
-    else:
-        images = [urllib.parse.urljoin(final, src) for src in page.images]
-        og_image = urllib.parse.urljoin(final, page.meta.get("og:image", ""))
-        image_url = item.get("image_url") or (og_image if page.meta.get("og:image") else "")
-        if not image_url or image_url not in images + (
-            [og_image] if page.meta.get("og:image") else []
-        ):
-            raise ValueError("Reference image is not bound to the verified original page")
-        path = source_capture.download_image(image_url, dest)
-    return {
-        "path": path,
-        "source_url": canonical,
-        "source_label": wikidata.label_of(entity),
-        "qid": qid,
-        "evidence": evidence,
-        "image_url": image_url,
-        "date": date,
-        "context_anchor": anchor,
-        "context_quote": quote,
-        "entity_names": names,
-        "license": page.license or item.get("license") or "Not specified by source",
-        "license_basis": "source"
-        if page.license
-        else "user supplied"
-        if item.get("license")
-        else "unknown",
-    }
+        return source_capture.capture_page(final, dest, quote=quote), ""
+    images = [urllib.parse.urljoin(final, src) for src in page.images]
+    og_image = urllib.parse.urljoin(final, page.meta.get("og:image", ""))
+    image_url = item.get("image_url") or (og_image if page.meta.get("og:image") else "")
+    if not image_url or image_url not in images + ([og_image] if page.meta.get("og:image") else []):
+        raise ValueError("Reference image is not bound to the verified original page")
+    return source_capture.download_image(image_url, dest), image_url
 
 
 def _post_parts(url: str) -> tuple[str, str]:

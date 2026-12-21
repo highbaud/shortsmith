@@ -169,6 +169,17 @@ def discover_tweets(words: Sequence[TranscriptWord]) -> list[dict]:
     return [item for item in _parse_discovery_items(_grok_hidden(prompt)) if item.get("kind") == "tweets"]
 
 
+def _is_reusable_stage(cached: object, kinds: frozenset[str]) -> bool:
+    """A prior stage result that completed for these kinds with well-formed items."""
+    return (
+        isinstance(cached, dict)
+        and cached.get("status") == "complete"
+        and cached.get("kinds") == sorted(kinds)
+        and isinstance(cached.get("items"), list)
+        and all(isinstance(item, dict) for item in cached["items"])
+    )
+
+
 def discover_stages(
     words: Sequence[TranscriptWord], enabled: frozenset[str], previous: dict, review: list[dict]
 ) -> tuple[list[dict], dict]:
@@ -181,13 +192,7 @@ def discover_stages(
         if not kinds:
             continue
         cached = previous.get(stage, {})
-        if (
-            isinstance(cached, dict)
-            and cached.get("status") == "complete"
-            and cached.get("kinds") == sorted(kinds)
-            and isinstance(cached.get("items"), list)
-            and all(isinstance(item, dict) for item in cached["items"])
-        ):
+        if _is_reusable_stage(cached, kinds):
             states[stage] = cached
             items.extend(cached["items"])
             continue
