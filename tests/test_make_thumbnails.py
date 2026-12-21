@@ -266,3 +266,31 @@ def test_main_default_batch_freezes_and_ignores_non_short_folders(
 
     assert "_freeze.mp4" in ffmpeg.outputs
     assert capsys.readouterr().out == "Thumbnailed 1 shorts.\n"
+
+
+def test_apply_thumbnail_cleans_up_temp_files_when_ffmpeg_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = tmp_path / "renders"
+    r.mkdir()
+    video = r / "final.mp4"
+    video.write_bytes(b"original")
+
+    def fail_on_poster(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        out = Path(cmd[-1])
+        if out.name == "_thumb_poster.mp4":
+            out.write_bytes(b"partial")
+            raise subprocess.CalledProcessError(1, cmd)
+        out.write_bytes(b"ok")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fail_on_poster)
+    monkeypatch.setattr(mt, "resolve_executable", lambda name: name)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        mt.apply_thumbnail(video, 1.0, True, None)
+
+    assert video.read_bytes() == b"original"
+    assert not (r / "_freeze.mp4").exists()
+    assert not (r / "_thumb_concat.mp4").exists()
+    assert not (r / "_thumb_poster.mp4").exists()
