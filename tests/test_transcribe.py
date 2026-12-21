@@ -15,10 +15,11 @@ from shortsmith.config import Config
 
 
 class FakeModel:
-    created: list[tuple] = []
-    transcribe_calls: list[tuple] = []
-    segments: list = []
-    error: Exception | None = None
+    # The fake_whisper fixture sets these before each test; no shared mutable defaults.
+    created: list[tuple]
+    transcribe_calls: list[tuple]
+    segments: list
+    error: Exception | None
 
     def __init__(self, name, device, compute_type):
         if FakeModel.error:
