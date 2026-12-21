@@ -11,6 +11,7 @@ import logging
 import sys
 from pathlib import Path
 
+from shortsmith._logging import setup_logging
 from shortsmith.config import AUTO_SHORTS_ROOT, KIT_ROOT, VIDEO_DIR
 from shortsmith.rendering.batch import load_picks, run_batch
 
@@ -48,11 +49,7 @@ def new_work_dirs() -> tuple[list[Path], list[str]]:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    setup_logging()
 
     work_dirs, state_fail = new_work_dirs()
     log.info("Found %d new work dirs to pipeline+render", len(work_dirs))

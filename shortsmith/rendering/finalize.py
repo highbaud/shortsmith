@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 from shortsmith import sfx
+from shortsmith._logging import setup_logging
 from shortsmith._media import probe_duration as _probe_duration
 from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import REPO_ROOT, Config
@@ -40,7 +41,7 @@ from shortsmith.records import ClipSpec
 from . import finalize_exports
 from .add_sfx import load_optional_manifest_words, load_sfx_state
 
-log = logging.getLogger("finalize")
+log = logging.getLogger(__name__)
 
 SHORTSMITH_ROOT = REPO_ROOT
 
@@ -396,9 +397,7 @@ def _run_phases(args: argparse.Namespace, cfg: Config, sfx_map: dict[str, list[P
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
     args = _parse_args()
     slugs = set(args.slug) if args.slug else None
     if slugs:

@@ -14,6 +14,11 @@ All notable changes to this project will be documented in this file.
   processes (npx, uv, the Grok CLI) the whole process tree is stopped. Two calls stay
   unbounded on purpose: the whole-pipeline launch in `rendering/batch.py` and the hidden
   Grok launcher.
+- Logging setup has one owner. The twelve entry points call
+  `shortsmith._logging.setup_logging()` in place of their own `logging.basicConfig`
+  copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
+  lines now carry the module name (`[shortsmith.rendering.finalize]`,
+  `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
 - `reframe`, `story_review`, and `rendering/render_remotion` are now packages. Callers
   import `story_review.approval`, `.prompt`, or `.validation`. Finalize export selection
   moved to `rendering/finalize_exports.py`. The render stamp hashes

@@ -23,14 +23,13 @@ from pathlib import Path
 
 from shortsmith import config, names, transcribe
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 
 log = logging.getLogger("ingest")
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
 
     if len(sys.argv) < 3:
         print("usage: ingest_premade.py <slug> <file1> [file2 ...]")

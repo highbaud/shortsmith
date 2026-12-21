@@ -13,6 +13,7 @@ from pathlib import Path
 from slugify import slugify
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith.config import VIDEO_DIR, VIDEO_EXTENSIONS, Config, make_work_dir
 
 log = logging.getLogger("batch_transcribe")
@@ -40,11 +41,7 @@ def find_pending() -> list[Path]:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    setup_logging()
 
     if not VIDEO_DIR.is_dir():
         log.error("Video dir not found: %s. Set SHORTSMITH_VIDEO_DIR.", VIDEO_DIR)

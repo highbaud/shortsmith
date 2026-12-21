@@ -15,7 +15,7 @@ from shortsmith.rendering.project_selection import select_projects
 
 from . import project_inputs
 
-log = logging.getLogger("finalize")
+log = logging.getLogger(__name__)
 
 WORK_ROOT = REPO_ROOT / "work"
 KIT_RENDERS = AUTO_SHORTS_ROOT.parent.parent / "renders"

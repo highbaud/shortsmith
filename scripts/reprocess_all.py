@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._logging import setup_logging
 from shortsmith.config import AUTO_SHORTS_ROOT, KIT_ROOT, VIDEO_DIR
 from shortsmith.rendering.batch import load_picks, run_batch
 
@@ -59,11 +60,7 @@ def mark_reprocessed(work_dir: Path) -> None:
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    setup_logging()
 
     force = "--force" in sys.argv
     if not WORK_ROOT.is_dir():

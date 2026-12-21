@@ -22,13 +22,14 @@ from collections import Counter
 from pathlib import Path
 
 from shortsmith import sfx
+from shortsmith._logging import setup_logging
 from shortsmith._media import probe_duration as _probe_duration
 from shortsmith.config import AUTO_SHORTS_ROOT, REPO_ROOT, SFX_DIR, Config
 from shortsmith.records import ClipSpec, TranscriptWord
 
 from . import project_inputs
 
-log = logging.getLogger("add_sfx")
+log = logging.getLogger(__name__)
 
 SHORTSMITH_ROOT = REPO_ROOT
 WORK_ROOT = SHORTSMITH_ROOT / "work"
@@ -186,9 +187,7 @@ def _add_sfx_to_work_dir(wd: Path, sfx_map: dict[str, list[Path]], cfg: Config, 
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-                        datefmt="%H:%M:%S")
+    setup_logging()
 
     overwrite = _parse_overwrite()
     if not _environment_ready():

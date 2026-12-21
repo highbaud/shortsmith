@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from shortsmith._logging import setup_logging
 from shortsmith.config import AUTO_SHORTS_ROOT, KIT_ROOT, REPO_ROOT
 from shortsmith.rendering.hyperframes import render_project
 from shortsmith.rendering.project_selection import select_projects
@@ -18,11 +19,7 @@ WORK_ROOT = REPO_ROOT / "work"
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    setup_logging()
 
     if not AUTO_SHORTS_ROOT.exists():
         log.error("auto-shorts root not found: %s", AUTO_SHORTS_ROOT)

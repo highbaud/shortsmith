@@ -140,7 +140,7 @@ def test_qa_probe_failure_is_logged_and_fails_qa(
     monkeypatch.setattr(finalize, "resolve_executable", lambda name: name)
     monkeypatch.setattr(finalize.subprocess, "run", failing_ffprobe)
 
-    with caplog.at_level(logging.WARNING, logger="finalize"):
+    with caplog.at_level(logging.WARNING, logger=finalize.__name__):
         assert finalize._qa_streams(tmp_path / "clip.mp4") == (False, 0, 0)
 
     assert "QA probe failed for clip.mp4" in caplog.text
@@ -158,7 +158,7 @@ def test_qa_probe_passes_the_clip_deadline_and_a_timeout_fails_qa(
     monkeypatch.setattr(finalize, "resolve_executable", lambda name: name)
     monkeypatch.setattr(finalize.subprocess, "run", hanging_ffprobe)
 
-    with caplog.at_level(logging.WARNING, logger="finalize"):
+    with caplog.at_level(logging.WARNING, logger=finalize.__name__):
         assert finalize._qa_streams(tmp_path / "clip.mp4") == (False, 0, 0)
 
     assert seen[0]["timeout"] == CLIP_TIMEOUT_S
