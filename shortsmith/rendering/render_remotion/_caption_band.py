@@ -102,18 +102,19 @@ def _face_aware_band(base_abs: Path, platform: str) -> CaptionBand:
     cap = cv2.VideoCapture(str(base_abs))
     if not cap.isOpened():
         return default
-    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1080
-    H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1920
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
-    thr = float(cfg.yunet_score_threshold)
     try:
-        detector = cv2.FaceDetectorYN.create(str(model), "", (W, H), thr, 0.3, 5000)
-    except Exception:
-        cap.release()
-        return default
+        W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1080
+        H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1920
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+        thr = float(cfg.yunet_score_threshold)
+        try:
+            detector = cv2.FaceDetectorYN.create(str(model), "", (W, H), thr, 0.3, 5000)
+        except Exception:
+            return default
 
-    tops, bottoms = _sample_face_extents(cv2, cap, detector, total, H, thr)
-    cap.release()
+        tops, bottoms = _sample_face_extents(cv2, cap, detector, total, H, thr)
+    finally:
+        cap.release()
 
     if len(bottoms) < 3:
         return default
