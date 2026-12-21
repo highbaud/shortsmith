@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from shortsmith import scaffold
-from shortsmith.rendering import project_inputs
-from shortsmith.rendering.render_remotion import _render
+from shortsmith.rendering import project_inputs, render_remotion
 
 
 @pytest.mark.parametrize("hook", [
@@ -53,7 +52,7 @@ def test_bad_optional_motion_config_is_reported(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("SHORTSMITH_PUNCH_EVERY", "bad value")
 
     with pytest.raises(ValueError):
-        _render._ambient_punches([], 20.0)
+        render_remotion._ambient_punches([], 20.0)
 
 
 def test_a_string_accent_is_one_word_not_letters() -> None:

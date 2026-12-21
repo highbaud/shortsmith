@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING
 
 from shortsmith.config import Config
+from shortsmith.records import CaptionBand
 
-PLATFORM_BANDS = {
+if TYPE_CHECKING:
+    import cv2
+
+PLATFORM_BANDS: dict[str, CaptionBand] = {
     "tiktok": {"top": 0.60, "bottom": 0.78},
     "instagram": {"top": 0.58, "bottom": 0.76},
     "youtube": {"top": 0.62, "bottom": 0.82},
@@ -23,7 +28,7 @@ _BOTTOM_UI_LIMIT = {"tiktok": 0.86, "instagram": 0.84, "youtube": 0.90, "generic
 _TOP_LIMIT = 0.05
 
 
-def _choose_band(face_top: float, face_bottom: float, platform: str) -> dict:
+def _choose_band(face_top: float, face_bottom: float, platform: str) -> CaptionBand:
     """Pure band-selection given the face's vertical extent (fractions of frame
     height). Below the chin if the band fits above the bottom-UI limit, else
     above the head if it clears the top edge, else the static platform band.
@@ -47,7 +52,12 @@ def _choose_band(face_top: float, face_bottom: float, platform: str) -> dict:
 
 
 def _sample_face_extents(
-    cv2: Any, cap: Any, detector: Any, total: int, H: int, thr: float
+    cv: ModuleType,
+    cap: cv2.VideoCapture,
+    detector: cv2.FaceDetectorYN,
+    total: int,
+    H: int,
+    thr: float,
 ) -> tuple[list[float], list[float]]:
     """Face top and chin (fractions of frame height) from evenly spaced frames."""
     tops: list[float] = []
@@ -55,7 +65,7 @@ def _sample_face_extents(
     n = 12
     idxs = [int(total * i / (n + 1)) for i in range(1, n + 1)] if total > n else list(range(total))
     for fi in idxs:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
+        cap.set(cv.CAP_PROP_POS_FRAMES, fi)
         ret, frame = cap.read()
         if not ret:
             continue
@@ -69,7 +79,7 @@ def _sample_face_extents(
     return tops, bottoms
 
 
-def _face_aware_band(base_abs: Path, platform: str) -> dict:
+def _face_aware_band(base_abs: Path, platform: str) -> CaptionBand:
     """Pick a caption safe-band that avoids the speaker's face.
 
     Samples frames from the base render, finds the face's vertical extent with
@@ -124,7 +134,7 @@ CAPTION_FONT_PX = 96
 
 
 def fit_caption_font(
-    band: dict,
+    band: CaptionBand,
     max_words: int = CAPTION_MAX_WORDS,
     height: int = 1920,
     default: int = CAPTION_FONT_PX,
@@ -144,7 +154,7 @@ def fit_caption_font(
     return int(max(48, min(default, usable / (max_words * 1.05))))
 
 
-def auto_band(base_abs: Path, platform: str, captions: bool) -> dict:
+def auto_band(base_abs: Path, platform: str, captions: bool) -> CaptionBand:
     if captions:
         return _face_aware_band(base_abs, platform)
     return PLATFORM_BANDS.get(platform, PLATFORM_BANDS["generic"])

@@ -21,7 +21,6 @@ from shortsmith.rendering import (
     render_stamp,
     source_capture,
 )
-from shortsmith.rendering.render_remotion import _render
 
 
 @pytest.mark.parametrize("module,implementation", [
@@ -53,8 +52,8 @@ def test_resources_keep_their_existing_repo_locations() -> None:
     assert gen_broll.PROMPT_PATH == REPO_ROOT / "prompts" / "gen_broll.md"
     assert broll_assets.PEOPLE_DIR == REPO_ROOT / "assets" / "people"
     assert broll_assets._CACHE_DIR == REPO_ROOT / ".cache" / "broll-fetch"
-    assert _render.REMOTION_DIR == REPO_ROOT / "remotion"
-    assert _render.STYLES_DIR == REPO_ROOT / "templates" / "styles"
+    assert render_remotion.REMOTION_DIR == REPO_ROOT / "remotion"
+    assert render_remotion.STYLES_DIR == REPO_ROOT / "templates" / "styles"
     assert render_stamp.SHORTSMITH_ROOT == REPO_ROOT
     assert source_capture._ROOT == REPO_ROOT
     assert finalize.SHORTSMITH_ROOT == add_sfx.SHORTSMITH_ROOT == REPO_ROOT

@@ -15,7 +15,6 @@ import pytest
 from shortsmith import config
 from shortsmith.rendering import render_remotion
 from shortsmith.rendering.hyperframes import FONT_MARKER, render_project
-from shortsmith.rendering.render_remotion import _render
 
 
 @pytest.fixture
@@ -160,7 +159,7 @@ def test_remotion_passes_literal_paths_and_opens_only_when_requested(
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(_render.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(render_remotion.os, "startfile", opened.append, raising=False)
     result = render_remotion.render(
         remotion_project, captions=False, platform="generic", base_mode="hyperframes",
         broll_arg=None, output=output.name, style="minimal", open_after=open_after,
@@ -175,7 +174,7 @@ def test_remotion_passes_literal_paths_and_opens_only_when_requested(
     assert command[-1] == f"--public-dir={remotion_project}"
     assert options.get("shell", False) is False
     assert options["check"] is True
-    assert options["cwd"] == _render.REMOTION_DIR
+    assert options["cwd"] == render_remotion.REMOTION_DIR
     props = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--props=")))
     assert not props.exists()
     assert opened == ([output] if open_after else [])
@@ -196,7 +195,7 @@ def test_remotion_cleans_props_and_does_not_open_when_command_fails(
         raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(_render.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(render_remotion.os, "startfile", opened.append, raising=False)
     error = FileNotFoundError if failure == "missing npm" else subprocess.CalledProcessError
     with pytest.raises(error):
         render_remotion.render(
@@ -222,7 +221,7 @@ def test_remotion_opens_a_file_uri_on_unix(
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(_render.webbrowser, "open", opened.append)
+    monkeypatch.setattr(render_remotion.webbrowser, "open", opened.append)
     result = render_remotion.render(
         remotion_project, captions=False, platform="generic", base_mode="hyperframes",
         broll_arg=None, output=output.name, style="minimal", open_after=True,
@@ -240,9 +239,9 @@ def test_remotion_input_error_leaves_no_staged_base(
     def bad_overlays(*_args) -> list:
         raise ValueError("malformed overlays")
 
-    monkeypatch.setattr(_render.project_inputs, "pick_base", lambda *_args: kit_base)
-    monkeypatch.setattr(_render.project_inputs, "probe_duration", lambda _path: 5.0)
-    monkeypatch.setattr(_render.project_inputs, "overlay_windows", bad_overlays)
+    monkeypatch.setattr(render_remotion.project_inputs, "pick_base", lambda *_args: kit_base)
+    monkeypatch.setattr(render_remotion.project_inputs, "probe_duration", lambda _path: 5.0)
+    monkeypatch.setattr(render_remotion.project_inputs, "overlay_windows", bad_overlays)
     with pytest.raises(ValueError, match="malformed overlays"):
         render_remotion.render(
             remotion_project, captions=False, platform="generic", base_mode="hyperframes",

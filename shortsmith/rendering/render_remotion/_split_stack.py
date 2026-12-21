@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from shortsmith.gallery import StackLayout
+from shortsmith.records import CaptionBand
+
 from .. import project_inputs
 
 BADGE_SIZE = 120
@@ -19,7 +22,7 @@ class LayoutPresetError(RuntimeError):
     """A split-stack clip whose layout preset cannot be loaded."""
 
 
-def split_stack_layout(short_dir: Path):
+def split_stack_layout(short_dir: Path) -> StackLayout | None:
     """The saved stacked layout for this short, or None if it is not one.
 
     A split-stack clip whose preset cannot be loaded is an error, not a
@@ -43,7 +46,7 @@ def split_stack_layout(short_dir: Path):
         ) from e
 
 
-def logo_badge_anchor(layout) -> dict | None:
+def logo_badge_anchor(layout: StackLayout) -> dict | None:
     """Where a logo badge sits on a split-stack short, in px, or None when the
     backdrop beside the panels is too narrow for a mark."""
     gutter = layout.top.x
@@ -61,7 +64,7 @@ def _is_badge(slide: dict) -> bool:
     return slide.get("type") == "logo" and slide.get("mode") == "badge"
 
 
-def clip_caption_band(short_dir: Path) -> dict | None:
+def clip_caption_band(short_dir: Path) -> CaptionBand | None:
     """Caption band dictated by the clip spec, or None to auto-place it.
 
     Split-stack shorts put a speaker square at the top AND bottom of the frame,

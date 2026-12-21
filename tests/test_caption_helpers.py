@@ -7,8 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from shortsmith.captions import normalize_dashes, strip_hashtags  # noqa: E402
+from shortsmith.rendering import render_remotion
 from shortsmith.rendering.render_remotion import _caption_band as cb
-from shortsmith.rendering.render_remotion import _render
 from shortsmith.scaffold import normalize_dashes as scaffold_normalize_dashes  # noqa: E402
 
 
@@ -41,12 +41,12 @@ def test_drop_fillers_removes_um_uh_variants():
         {"text": "uhh.", "start": 0.7, "end": 0.8},   # trailing period
         {"text": "works", "start": 0.8, "end": 1.0},
     ]
-    assert [w["text"] for w in _render._drop_fillers(words)] == ["So", "this", "works"]
+    assert [w["text"] for w in render_remotion._drop_fillers(words)] == ["So", "this", "works"]
 
 
 def test_drop_fillers_keeps_content_words():
     words = [{"text": t, "start": 0, "end": 1} for t in ("summer", "humming", "important")]
-    assert [w["text"] for w in _render._drop_fillers(words)] == ["summer", "humming", "important"]
+    assert [w["text"] for w in render_remotion._drop_fillers(words)] == ["summer", "humming", "important"]
 
 
 # --- strip_hashtags (post caption text) ---
