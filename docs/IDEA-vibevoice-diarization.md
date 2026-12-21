@@ -9,11 +9,11 @@ Source: https://github.com/microsoft/VibeVoice (MIT license)
 Today shortsmith has **no voice-based speaker ID**. Two paths exist and both
 work around that gap rather than solving it:
 
-- Static crop (`shortsmith/reframe.py`, single-speaker talking head): one crop
+- Static crop (`shortsmith/reframe/`, single-speaker talking head): one crop
   for the whole clip, biggest-face-wins.
 - Cut-aware reframe (`--cut-aware` / `"multicam": true`): follows the editor's
   **camera cuts**, not voices. Explicitly documented as "no diarization needed"
-  (reframe.py:21, README "Multicam / two-speaker sources").
+  (`shortsmith/reframe/__init__.py` docstring, README "Multicam / two-speaker sources").
 
 The known failure case, already called out in README:216 and CHANGELOG:218, is
 **two speakers inside one static wide shot** — no camera cuts to follow, so the
@@ -36,7 +36,7 @@ Repo ships both a TTS and an ASR family; only the ASR side is relevant here.
 ## Where it would plug in
 
 1. **Reframe (biggest win).** A speaker timeline (`speaker, t_start, t_end`)
-   lets `reframe.py` gain a third mode: crop follows the *active* speaker,
+   lets `shortsmith/reframe/` gain a third mode: crop follows the *active* speaker,
    matching a detected face to the active label. This fixes the single-wide-shot
    two-speaker case that `--cut-aware` cannot. It could also serve as a
    cross-check on cut-aware runs, where a camera cut does not actually change
