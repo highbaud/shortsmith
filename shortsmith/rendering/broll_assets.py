@@ -10,9 +10,7 @@ import random
 import re
 import shutil
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -77,6 +75,10 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
       max_retries. Other HTTP errors fail immediately.
     - Offline: SHORTSMITH_BROLL_OFFLINE=1 disables all live network and returns
       None for any uncached URL.
+    - Public hosts only: the live fetch goes through source_capture.fetch_public,
+      so a URL or a redirect that leads to a private, loopback, or internal host
+      is refused. Any failure returns None, and so does an empty body, which is
+      not cached.
     """
     global _LAST_FETCH_AT
 
@@ -103,24 +105,24 @@ def _http_get(url: str, *, max_retries: int = 3) -> bytes | None:
     # 4. Live fetch with retry on rate-limit / unavailable.
     for attempt in range(max_retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                if r.status == 200:
-                    data = r.read()
-                    _LAST_FETCH_AT = time.monotonic()
-                    _write_cache(cache_path, data)
-                    return data
-        except urllib.error.HTTPError as e:
-            if e.code in (429, 503) and attempt < max_retries - 1:
+            data = source_capture.fetch_public(url, user_agent=UA)[0]
+        except source_capture.PublicHTTPError as e:
+            if e.status in (429, 503) and attempt < max_retries - 1:
                 wait = (2**attempt) + random.uniform(0.0, 1.0)
-                print(f"    HTTP {e.code} from {url[:60]}; backing off {wait:.1f}s")
+                print(f"    HTTP {e.status} from {url[:60]}; backing off {wait:.1f}s")
                 time.sleep(wait)
                 continue
-            print(f"    fetch failed {url}: HTTP {e.code}")
+            print(f"    fetch failed {url}: HTTP {e.status}")
             break
-        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        except (ValueError, RuntimeError, TimeoutError, OSError, http.client.HTTPException) as e:
             print(f"    fetch failed {url}: {e}")
             break
+        if not data:
+            print(f"    fetch failed {url}: empty body")
+            break
+        _LAST_FETCH_AT = time.monotonic()
+        _write_cache(cache_path, data)
+        return data
 
     _LAST_FETCH_AT = time.monotonic()
     return None

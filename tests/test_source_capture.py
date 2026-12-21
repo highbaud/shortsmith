@@ -180,6 +180,35 @@ def test_fetch_pins_checked_dns_and_preserves_tls_hostname() -> None:
     assert connect.call_args.args == (("93.184.216.34", 443),)
 
 
+def test_fetch_tries_each_checked_address_until_one_connects() -> None:
+    answers = _dns() + _dns("93.184.216.35")
+    connected = MagicMock(name="socket")
+    with patch("socket.getaddrinfo", return_value=answers), \
+            patch("http.client.HTTPSConnection") as constructor, \
+            patch("socket.create_connection", side_effect=[OSError("unreachable"), connected]) as connect:
+        connection = constructor.return_value
+        connection.sock = None
+        connection.getresponse.return_value = _response()
+        source_capture.fetch_public("https://example.org/article")
+        assert connection._create_connection(("example.org", 443)) is connected
+    assert [call.args[0] for call in connect.call_args_list] == [
+        ("93.184.216.34", 443), ("93.184.216.35", 443)]
+
+
+def test_fetch_reports_the_last_connection_error_when_no_address_connects() -> None:
+    answers = _dns() + _dns("93.184.216.35")
+    errors = [OSError("first unreachable"), OSError("second unreachable")]
+    with patch("socket.getaddrinfo", return_value=answers), \
+            patch("http.client.HTTPSConnection") as constructor, \
+            patch("socket.create_connection", side_effect=errors):
+        connection = constructor.return_value
+        connection.sock = None
+        connection.getresponse.return_value = _response()
+        source_capture.fetch_public("https://example.org/article")
+        with pytest.raises(OSError, match="second unreachable"):
+            connection._create_connection(("example.org", 443))
+
+
 @pytest.mark.parametrize("target", ["http://127.0.0.1/secret", "file:///etc/passwd"])
 def test_fetch_checks_redirect_before_connecting(target: str) -> None:
     with patch("socket.getaddrinfo", side_effect=[_dns(), _dns("127.0.0.1")]), \

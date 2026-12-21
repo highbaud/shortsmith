@@ -12,12 +12,12 @@ from __future__ import annotations
 import http.client
 import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from shortsmith.rendering import brand_logos, broll_assets, gen_broll, wikidata
 from shortsmith.rendering import person_photos as pp
+from tests._public_http_fakes import public_network, response
 
 
 def make_fetch(routes: dict[str, dict]):
@@ -173,7 +173,8 @@ def test_a_truncated_response_returns_none_instead_of_raising(
     monkeypatch.delenv("SHORTSMITH_BROLL_OFFLINE", raising=False)
     monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
 
-    err = http.client.IncompleteRead(partial=b"abc", expected=900)
-    with patch("urllib.request.urlopen", side_effect=err) as mock_open:
+    truncated = response()
+    truncated.read1.side_effect = http.client.IncompleteRead(partial=b"abc", expected=900)
+    with public_network(truncated, response(b"second try")) as connection:
         assert broll_assets._http_get("https://x.test/asset.svg", max_retries=3) is None
-    assert mock_open.call_count == 1
+    assert connection.return_value.getresponse.call_count == 1

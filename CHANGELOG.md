@@ -19,6 +19,16 @@ All notable changes to this project will be documented in this file.
   copy. Output is the same, with one visible change: `finalize` and `add_sfx` log
   lines now carry the module name (`[shortsmith.rendering.finalize]`,
   `[shortsmith.rendering.add_sfx]`), as the rest of the package does.
+- B-roll asset downloads (logos, person photos, Wikidata lookups) go through the
+  public-source guard: `broll_assets._http_get` calls `source_capture.fetch_public`.
+  A URL, a DNS answer, or a redirect that leads to a private, loopback, or internal
+  host is refused. The cache, the offline flag, the throttle, the 429/503 backoff,
+  and the User-Agent stay the same. Four things differ: one 20-second deadline covers
+  the whole fetch (before: 20 seconds for each socket operation), system proxy
+  settings are not used, any 2xx status counts (before: 200 only), and an empty body
+  is a failed fetch that is not cached.
+- The public-source guard tries every checked address of a host, in DNS order, until
+  one connects. Before, it used only the first.
 - Transcript words are read through `names.word_text` at the 13 places that had their
   own `text`/`word` fallback. Two validators keep the raw keys on purpose, because they
   reject text that is not a string.

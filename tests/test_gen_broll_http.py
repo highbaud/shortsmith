@@ -6,11 +6,12 @@ _LAST_FETCH_AT for throttle bookkeeping.
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
 from shortsmith.rendering import broll_assets
+from tests._public_http_fakes import public_network, response
 
 
 def test_cache_path_is_stable_per_url(tmp_path: Path) -> None:
@@ -33,18 +34,18 @@ def test_cache_path_preserves_known_extensions() -> None:
 
 
 def test_cache_hit_short_circuits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A cached file returns immediately without touching urlopen."""
+    """A cached file returns immediately without touching the network."""
     monkeypatch.setattr(broll_assets, '_CACHE_DIR', tmp_path)
 
     url = "https://commons.wikimedia.org/cached.svg"
     cached_payload = b"<svg>cached</svg>"
     broll_assets._cache_path_for(url).write_bytes(cached_payload)
 
-    with patch("urllib.request.urlopen") as mock_open:
+    with public_network() as connection:
         data = broll_assets._http_get(url)
 
     assert data == cached_payload
-    mock_open.assert_not_called()
+    connection.assert_not_called()
 
 
 def test_offline_returns_none_for_uncached(
@@ -54,11 +55,11 @@ def test_offline_returns_none_for_uncached(
     monkeypatch.setattr(broll_assets, '_CACHE_DIR', tmp_path)
     monkeypatch.setenv("SHORTSMITH_BROLL_OFFLINE", "1")
 
-    with patch("urllib.request.urlopen") as mock_open:
+    with public_network() as connection:
         data = broll_assets._http_get("https://x.test/never-fetched.svg")
 
     assert data is None
-    mock_open.assert_not_called()
+    connection.assert_not_called()
 
 
 def test_nocache_forces_refetch(
@@ -72,13 +73,7 @@ def test_nocache_forces_refetch(
     url = "https://commons.wikimedia.org/file.svg"
     broll_assets._cache_path_for(url).write_bytes(b"stale")
 
-    mock_resp = MagicMock()
-    mock_resp.status = 200
-    mock_resp.read.return_value = b"<svg>fresh</svg>"
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.__exit__.return_value = None
-
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with public_network(response(b"<svg>fresh</svg>")):
         data = broll_assets._http_get(url)
 
     assert data == b"<svg>fresh</svg>"
@@ -95,21 +90,16 @@ def test_successful_fetch_writes_cache(
     monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
 
     payload = b"<svg>once</svg>"
-    mock_resp = MagicMock()
-    mock_resp.status = 200
-    mock_resp.read.return_value = payload
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.__exit__.return_value = None
 
     url = "https://commons.wikimedia.org/fresh.svg"
-    with patch("urllib.request.urlopen", return_value=mock_resp) as mock_open:
+    with public_network(response(payload)) as connection:
         first = broll_assets._http_get(url)
-        # Second call should be served from cache without urlopen.
+        # Second call should be served from cache without the network.
         second = broll_assets._http_get(url)
 
     assert first == payload
     assert second == payload
-    assert mock_open.call_count == 1
+    assert connection.call_count == 1
     assert broll_assets._cache_path_for(url).read_bytes() == payload
 
 
@@ -117,8 +107,6 @@ def test_retry_on_429(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """429 backs off and retries; eventually returns the success payload."""
-    import urllib.error
-
     monkeypatch.setattr(broll_assets, '_CACHE_DIR', tmp_path)
     monkeypatch.setattr(broll_assets, '_THROTTLE_SECONDS', 0.0)
     monkeypatch.delenv("SHORTSMITH_BROLL_OFFLINE", raising=False)
@@ -127,51 +115,29 @@ def test_retry_on_429(
     # No-op sleep so the test doesn't actually wait.
     monkeypatch.setattr("time.sleep", lambda s: None)
 
-    success = MagicMock()
-    success.status = 200
-    success.read.return_value = b"<svg>ok</svg>"
-    success.__enter__.return_value = success
-    success.__exit__.return_value = None
-
-    rate_err = urllib.error.HTTPError(
-        url="https://x.test", code=429, msg="Too Many", hdrs=None, fp=None,
-    )
-
-    call = {"n": 0}
-
-    def fake_open(req, timeout=20):
-        call["n"] += 1
-        if call["n"] < 3:
-            raise rate_err
-        return success
-
-    with patch("urllib.request.urlopen", side_effect=fake_open):
+    replies = [response(status=429), response(status=429), response(b"<svg>ok</svg>")]
+    with public_network(*replies) as connection:
         data = broll_assets._http_get("https://x.test/asset.svg", max_retries=4)
 
     assert data == b"<svg>ok</svg>"
-    assert call["n"] == 3
+    assert connection.return_value.getresponse.call_count == 3
 
 
 def test_non_retriable_status_aborts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A 404 fails fast — no retries."""
-    import urllib.error
-
     monkeypatch.setattr(broll_assets, '_CACHE_DIR', tmp_path)
     monkeypatch.setattr(broll_assets, '_THROTTLE_SECONDS', 0.0)
     monkeypatch.delenv("SHORTSMITH_BROLL_OFFLINE", raising=False)
     monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
     monkeypatch.setattr("time.sleep", lambda s: None)
 
-    err = urllib.error.HTTPError(
-        url="https://x.test", code=404, msg="Not Found", hdrs=None, fp=None,
-    )
-    with patch("urllib.request.urlopen", side_effect=err) as mock_open:
+    with public_network(response(status=404), response(b"second try")) as connection:
         data = broll_assets._http_get("https://x.test/missing.svg", max_retries=5)
 
     assert data is None
-    assert mock_open.call_count == 1
+    assert connection.return_value.getresponse.call_count == 1
 
 
 @pytest.mark.parametrize("url", ["file:///C:/Windows/win.ini", "ftp://x.test/a.png", "data:,x", "x.png"])
@@ -183,7 +149,108 @@ def test_non_web_urls_are_refused_before_cache_or_network(
     monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
     broll_assets._cache_path_for(url).write_bytes(b"planted")
 
-    with patch("urllib.request.urlopen") as mock_open:
+    with public_network() as connection:
         assert broll_assets._http_get(url) is None
 
-    mock_open.assert_not_called()
+    connection.assert_not_called()
+    connection.plain.assert_not_called()
+
+
+def _live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty cache, no throttle, online, and no real sleep."""
+    monkeypatch.setattr(broll_assets, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(broll_assets, "_THROTTLE_SECONDS", 0.0)
+    monkeypatch.delenv("SHORTSMITH_BROLL_OFFLINE", raising=False)
+    monkeypatch.delenv("SHORTSMITH_BROLL_NOCACHE", raising=False)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/logo.png", "http://localhost/logo.png", "http://[::1]/logo.png",
+    "http://169.254.169.254/latest/meta-data", "http://10.0.0.1/logo.png",
+    "https://intranet.internal/logo.png", "https://user:pass@x.test/logo.png",
+])
+def test_non_public_urls_are_refused_before_any_connection(
+    url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Photo and logo URLs come from API responses, so they must not reach private hosts."""
+    _live(tmp_path, monkeypatch)
+
+    with public_network(response(b"private")) as connection, \
+            patch("urllib.request.urlopen") as urlopen:
+        assert broll_assets._http_get(url) is None
+
+    connection.assert_not_called()
+    connection.plain.assert_not_called()
+    urlopen.assert_not_called()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_host_that_resolves_to_a_private_address_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _live(tmp_path, monkeypatch)
+
+    with public_network(response(b"private"), address="10.0.0.1") as connection:
+        assert broll_assets._http_get("https://x.test/logo.png") is None
+
+    connection.assert_not_called()
+
+
+def test_a_redirect_to_a_private_host_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _live(tmp_path, monkeypatch)
+    replies = [response(status=302, location="http://127.0.0.1/secret"), response(b"secret")]
+
+    with public_network(*replies) as connection:
+        assert broll_assets._http_get("https://x.test/logo.png") is None
+
+    assert connection.return_value.getresponse.call_count == 1
+    connection.plain.assert_not_called()
+
+
+def test_a_public_redirect_is_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _live(tmp_path, monkeypatch)
+    replies = [response(status=302, location="/moved.png"), response(b"moved")]
+
+    with public_network(*replies):
+        assert broll_assets._http_get("https://x.test/logo.png") == b"moved"
+
+
+def test_requests_keep_the_user_agent_with_the_contact_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wikimedia asks API clients for a User-Agent that says how to reach them."""
+    _live(tmp_path, monkeypatch)
+
+    with public_network(response(b"{}")) as connection:
+        broll_assets._http_get("https://www.wikidata.org/w/api.php?action=wbsearchentities")
+
+    headers = connection.return_value.request.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == broll_assets.UA
+    assert "github.com/highbaud/shortsmith" in broll_assets.UA
+
+
+def test_retry_on_503_gives_up_after_max_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _live(tmp_path, monkeypatch)
+
+    with public_network(*[response(status=503)] * 3, response(b"late")) as connection:
+        assert broll_assets._http_get("https://x.test/logo.png", max_retries=3) is None
+
+    assert connection.return_value.getresponse.call_count == 3
+
+
+def test_an_empty_body_is_a_failed_fetch_and_is_not_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every caller treats empty bytes as a miss, so an empty answer must not stick in the cache."""
+    _live(tmp_path, monkeypatch)
+
+    with public_network(response(b""), response(b"second try")) as connection:
+        assert broll_assets._http_get("https://x.test/logo.png") is None
+
+    assert connection.return_value.getresponse.call_count == 1
+    assert list(tmp_path.iterdir()) == []

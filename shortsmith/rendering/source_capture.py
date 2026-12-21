@@ -1,7 +1,8 @@
 """Fetch and capture public sources without reaching private networks or user sessions.
 
-The HTTP deadline matches gen_broll's 20-second timeout. Chromium navigation uses
-the bundled Puppeteer's 30-second default; the outer timeout covers both phases."""
+One HTTP fetch, with its redirects and its body, has HTTP_TIMEOUT seconds in all;
+the b-roll asset fetcher uses the same path. Chromium navigation uses the bundled
+Puppeteer's 30-second default; the outer timeout covers both phases."""
 
 from __future__ import annotations
 
@@ -39,6 +40,14 @@ _ROOT = REPO_ROOT
 _UA = "ShortSmith public-source capture"
 
 _REDIRECTS = {301, 302, 303, 307, 308}
+
+
+class PublicHTTPError(RuntimeError):
+    """A public source answered with a status outside 2xx."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"Public source returned HTTP {status}")
+        self.status = status
 
 
 def _require_online() -> None:
@@ -118,9 +127,11 @@ def _read_response(
     raise TimeoutError("Public source download exceeded the HTTP deadline")
 
 
-def _request_public(url: str, deadline: float) -> tuple[bytes, str, str | None]:
+def _request_public(
+    url: str, deadline: float, user_agent: str = _UA
+) -> tuple[bytes, str, str | None]:
     parsed, host, port, _ = _public_url(url)
-    address = _public_addresses(host, port)[0]
+    addresses = _public_addresses(host, port)
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Public source download exceeded the HTTP deadline")
@@ -129,19 +140,26 @@ def _request_public(url: str, deadline: float) -> tuple[bytes, str, str | None]:
     )
     connection = connection_type(host, port, timeout=remaining)
 
-    # Pin the checked address. HTTPSConnection still validates TLS for `host`.
+    # Pin the checked addresses. HTTPSConnection still validates TLS for `host`.
     def connect_checked(*args: object, **kwargs: object) -> socket.socket:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Public source download exceeded the HTTP deadline")
-        return socket.create_connection((address, port), timeout=remaining)
+        error = OSError("Source host has no public address")
+        # Like socket.create_connection for a host name, but only checked addresses.
+        for address in addresses:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Public source download exceeded the HTTP deadline")
+            try:
+                return socket.create_connection((address, port), timeout=remaining)
+            except OSError as exc:
+                error = exc
+        raise error
 
     # CPython stores this hook on the instance; its stub omits it.
     vars(connection)["_create_connection"] = connect_checked
     target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
     try:
         connection.request(
-            "GET", target, headers={"User-Agent": _UA, "Accept-Encoding": "identity"}
+            "GET", target, headers={"User-Agent": user_agent, "Accept-Encoding": "identity"}
         )
         connection_socket = connection.sock
         response = connection.getresponse()
@@ -151,15 +169,17 @@ def _request_public(url: str, deadline: float) -> tuple[bytes, str, str | None]:
                 raise ValueError("Public source redirect has no Location")
             return b"", "", urllib.parse.urljoin(url, location)
         if response.status < 200 or response.status >= 300:
-            raise RuntimeError(f"Public source returned HTTP {response.status}")
+            raise PublicHTTPError(response.status)
         content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
         return _read_response(response, deadline, connection_socket), content_type, None
     finally:
         connection.close()
 
 
-def fetch_public(url: str) -> tuple[bytes, str, str]:
-    """Fetch public bytes; check and pin DNS on each redirect. Never use proxies."""
+def fetch_public(url: str, *, user_agent: str = _UA) -> tuple[bytes, str, str]:
+    """Fetch public bytes; check and pin DNS on each redirect. Never use proxies.
+
+    A status outside 2xx raises PublicHTTPError, which carries the status."""
     _require_online()
     deadline = time.monotonic() + HTTP_TIMEOUT
     _, _, _, current = _public_url(url)
@@ -170,7 +190,7 @@ def fetch_public(url: str) -> tuple[bytes, str, str]:
         if current in seen:
             raise ValueError("Public source has a redirect loop")
         seen.add(current)
-        data, content_type, redirect = _request_public(current, deadline)
+        data, content_type, redirect = _request_public(current, deadline, user_agent)
         if redirect is None:
             return data, content_type, current
         _, _, _, current = _public_url(redirect)
