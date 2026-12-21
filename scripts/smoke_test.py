@@ -14,13 +14,17 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from shortsmith import config, transcribe
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import (
+    CLIP_TIMEOUT_S,
+    SOURCE_TIMEOUT_S,
+    resolve_executable,
+    run_command,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 VIDEO = REPO_ROOT / "examples" / "sample_clip.mp4"
@@ -90,10 +94,10 @@ def _streams_ok(info: dict) -> bool:
 
 def _check_output(vertical: Path) -> int:
     """ffprobe sanity check of the rendered short; return the exit code."""
-    probe = subprocess.run(
+    probe = run_command(
         [resolve_executable("ffprobe"), "-v", "error", "-print_format", "json",
          "-show_streams", "-show_format", str(vertical)],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", timeout=CLIP_TIMEOUT_S,
     )
     if probe.returncode != 0:
         print(f"ERROR: ffprobe failed: {probe.stderr}", file=sys.stderr)
@@ -135,7 +139,7 @@ def main() -> int:
         "--max-clips", "1",
     ]
     print(f"[smoke] running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=REPO_ROOT)
+    result = run_command(cmd, cwd=REPO_ROOT, timeout=SOURCE_TIMEOUT_S)
     if result.returncode != 0:
         return result.returncode
 

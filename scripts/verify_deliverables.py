@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import AUTO_SHORTS_ROOT
 
 KIT_RENDERS = AUTO_SHORTS_ROOT.parent.parent / "renders"
@@ -37,11 +36,11 @@ TARGET_DIMS = (1080, 1920)
 def _probe(p: Path) -> tuple[bool, int, int, float]:
     """(has_audio, width, height, duration)."""
     try:
-        out = subprocess.run(
+        out = run_command(
             [resolve_executable("ffprobe"), "-v", "error", "-show_entries",
              "stream=codec_type,width,height:format=duration",
              "-of", "json", str(p)],
-            check=True, capture_output=True, text=True, encoding="utf-8")
+            timeout=CLIP_TIMEOUT_S, check=True, capture_output=True, text=True, encoding="utf-8")
         info = json.loads(out.stdout)
         streams = info.get("streams", [])
         has_audio = any(s.get("codec_type") == "audio" for s in streams)

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import SOURCE_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.records import TranscriptWord
 
 
@@ -105,8 +105,9 @@ def _grok_process(prompt: str) -> subprocess.CompletedProcess[str]:
     options: dict[str, Any] = {}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
-    return subprocess.run(
+    return run_command(
         [resolved_command, "--single", "--model", "grok-build", "--reasoning-effort", "low", prompt],
+        timeout=SOURCE_TIMEOUT_S,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -128,6 +129,8 @@ def _grok_hidden(prompt: str) -> str:
     with tempfile.TemporaryDirectory(prefix="shortsmith-grok-") as directory:
         source, dest = Path(directory) / "input.json", Path(directory) / "output.json"
         source.write_text(json.dumps({"prompt": prompt}, ensure_ascii=True), encoding="utf-8")
+        # No deadline: the worker it starts is bounded by _grok_process. A deadline here
+        # would kill only this launcher and orphan the worker.
         launch = subprocess.run(
             [
                 resolve_executable("wscript.exe"),

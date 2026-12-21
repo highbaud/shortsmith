@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from shortsmith import gallery
+from shortsmith._process import CLIP_TIMEOUT_S
 from shortsmith.config import Config
 from shortsmith.layouts import LayoutSpec
 from shortsmith.reframe import _ffmpeg_reason, cut_aware
@@ -117,7 +118,7 @@ def test_ffmpeg_reason_without_stderr_is_the_plain_message():
 def _fake_ffmpeg(monkeypatch: pytest.MonkeyPatch, returncode: int, stderr: str) -> None:
     monkeypatch.setattr(cut_aware, "resolve_executable", lambda name: name)
     monkeypatch.setattr(
-        cut_aware.subprocess,
+        subprocess,
         "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(
             cmd, returncode, stdout="", stderr=stderr
@@ -152,3 +153,29 @@ def test_detect_cuts_keeps_cuts_printed_before_ffmpeg_failed(
     with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
         assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == [1.5, 3.0]
     assert "using the 2 cut(s) it reported" in caplog.text
+
+
+def test_detect_cuts_passes_the_clip_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict = {}
+
+    def fake(cmd, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(cut_aware, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", fake)
+    cut_aware._detect_cuts(Path("clip.mp4"), Config())
+    assert seen["timeout"] == CLIP_TIMEOUT_S
+
+
+def test_detect_cuts_treats_a_timeout_as_a_failed_scan(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def hang(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], stderr="n:0 pts_time:2.5 x")
+
+    monkeypatch.setattr(cut_aware, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(subprocess, "run", hang)
+    with caplog.at_level(logging.WARNING, logger="shortsmith.reframe.cut_aware"):
+        assert cut_aware._detect_cuts(Path("clip.mp4"), Config()) == [2.5]
+    assert "Scene detection failed for clip.mp4 (exit 124); using the 1 cut(s)" in caplog.text

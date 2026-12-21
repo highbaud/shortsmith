@@ -6,6 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- External commands now have deadlines. ffmpeg, ffprobe, render, and research commands
+  run through `shortsmith._process.run_command` with `CLIP_TIMEOUT_S` (3600 s, for one
+  clip or short) or `SOURCE_TIMEOUT_S` (7200 s, for a whole source or a render). These
+  are the two limits the enhance and align workers already had. A timeout is logged and
+  handled as a failed command (exit code 124). Two calls stay unbounded on purpose: the
+  whole-pipeline launch in `rendering/batch.py` and the hidden Grok launcher.
+- `reframe`, `story_review`, and `rendering/render_remotion` are now packages. Callers
+  import `story_review.approval`, `.prompt`, or `.validation`. Finalize export selection
+  moved to `rendering/finalize_exports.py`. The render stamp hashes
+  `shortsmith/rendering/**/*.py`, so every short re-renders once after this change.
+- No function is over 12 decision points. Tests went from 1,151 to 1,785.
 - HyperFrames CLI pin moved from 0.7.71 to 0.9.16. The scaffold template now declares
   a local Bebas Neue `@font-face`, tweens blur without an overshooting ease, and centers
   `.hero` with GSAP `yPercent`. Without these, 0.9 renders a narrower font, a flickering
@@ -22,6 +33,12 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Filler cuts no longer depend on the hash seed when two filler phrases share a start.
+  The longest phrase wins.
+- `scripts/make_metadata.py` skips only a clip with a bad rank. Before, every clip listed
+  after it lost its title and caption. A rank must be an integer.
+- B-roll asset fetches refuse any URL that is not http(s).
+- Cut-aware reframe logs a warning when ffmpeg scene detection fails.
 - Cut points no longer land inside speech in gapless transcripts. faster-whisper
   stretches words across pauses (82% of measured pauses on a 69-minute podcast), so
   the snapper cut on sound. Transcribe now trims each word off measured 10 ms

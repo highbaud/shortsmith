@@ -11,6 +11,7 @@ import pytest
 
 import shortsmith.config
 from scripts import build_sfx_index as bsi
+from shortsmith._process import CLIP_TIMEOUT_S
 
 
 class FakeTools:
@@ -19,9 +20,11 @@ class FakeTools:
     def __init__(self, probes: dict[str, str | int], levels: dict[str, str]) -> None:
         self.probes, self.levels = probes, levels
         self.calls: list[list[str]] = []
+        self.timeouts: list[object] = []
 
     def __call__(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         self.calls.append(cmd)
+        self.timeouts.append(kwargs.get("timeout"))
         if cmd[0] == "ffprobe":
             result = self.probes.get(Path(cmd[-1]).name, "")
             if isinstance(result, int):
@@ -86,6 +89,28 @@ def test_measure_levels_reads_peak_and_mean_from_volumedetect(tools, tmp_path: P
     tools({}, {"a.wav": _levels("-0.5", "-20.25")})
 
     assert bsi.measure_levels(tmp_path / "a.wav") == {"peak_dbfs": -0.5, "mean_dbfs": -20.25}
+
+
+def test_probe_and_levels_pass_the_clip_deadline(tools, tmp_path: Path) -> None:
+    fake = tools({"a.wav": _probe()}, {"a.wav": _levels("-1.0", "-9.0")})
+
+    bsi.ffprobe_stats(tmp_path / "a.wav")
+    bsi.measure_levels(tmp_path / "a.wav")
+
+    assert fake.timeouts == [CLIP_TIMEOUT_S, CLIP_TIMEOUT_S]
+
+
+def test_timed_out_probe_and_level_check_are_unknown_not_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def hung(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+    monkeypatch.setattr(subprocess, "run", hung)
+    monkeypatch.setattr(bsi, "resolve_executable", lambda name: name)
+
+    assert bsi.ffprobe_stats(tmp_path / "a.wav") is None
+    assert bsi.measure_levels(tmp_path / "a.wav") == {"peak_dbfs": None, "mean_dbfs": None}
 
 
 def test_measure_levels_without_volumedetect_output_is_none(tools, tmp_path: Path) -> None:

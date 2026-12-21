@@ -10,6 +10,7 @@ import pytest
 
 from scripts import redo_existing
 from shortsmith import config
+from shortsmith._process import SOURCE_TIMEOUT_S
 from shortsmith.rendering.hyperframes import FONT_MARKER, render_project
 
 log = logging.getLogger("test_hyperframes_job")
@@ -61,7 +62,8 @@ def test_shared_job_uses_literal_pinned_command_and_both_output_layouts(
     command, options = job["calls"][0]
     assert command == [str(job["node"]), str(job["cli"]), "hyperframes@0.9.16", "render",
                        "video-projects/source & %PATH%/short-01-clip & name"]
-    assert options == {"cwd": str(kit), "capture_output": True, "text": True, "encoding": "utf-8"}
+    assert options == {"timeout": SOURCE_TIMEOUT_S, "cwd": str(kit), "capture_output": True,
+                       "text": True, "encoding": "utf-8"}
 
 
 @pytest.mark.parametrize(("spec", "rendered"), [("hyperframes@0.9.16", False),
@@ -182,3 +184,12 @@ def test_redo_existing_main_reports_render_result(
     monkeypatch.setattr(redo_existing, "AUTO_SHORTS_ROOT", auto)
     monkeypatch.setattr(redo_existing, "KIT_ROOT", job["kit"])
     assert redo_existing.main() == (0 if has_output else 1)
+
+
+def test_timed_out_render_is_a_failed_render(job: dict, caplog: pytest.LogCaptureFixture) -> None:
+    output = job["project"] / "renders" / "final.mp4"
+    output.parent.mkdir()
+    output.write_bytes(b"old render")
+    job["returncode"] = 124
+    assert render_project(job["project"], job["kit"], log) is False
+    assert "exit=124" in caplog.text

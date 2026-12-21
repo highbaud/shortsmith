@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from shortsmith._files import atomic_write
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import SFX_DIR
 
 log = logging.getLogger("sfx_index")
@@ -153,10 +153,11 @@ CATEGORY_TO_SLOTS: dict[str, list[str]] = {
 def ffprobe_stats(p: Path) -> dict | None:
     """Return {duration, sample_rate, channels} or None on failure."""
     try:
-        out = subprocess.run(
+        out = run_command(
             [resolve_executable("ffprobe"), "-v", "error", "-show_entries",
              "stream=duration,sample_rate,channels", "-of", "json", str(p)],
             capture_output=True, text=True, encoding="utf-8", check=True,
+            timeout=CLIP_TIMEOUT_S,
         )
         data = json.loads(out.stdout)
         streams = data.get("streams", [])
@@ -175,9 +176,9 @@ def ffprobe_stats(p: Path) -> dict | None:
 
 def measure_levels(p: Path) -> dict[str, float | None]:
     """Return {peak_dbfs, mean_dbfs} via ffmpeg volumedetect."""
-    out = subprocess.run(
+    out = run_command(
         [resolve_executable("ffmpeg"), "-hide_banner", "-i", str(p), "-af", "volumedetect", "-f", "null", "-"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", timeout=CLIP_TIMEOUT_S,
     )
     peak = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?) dB", out.stderr)
     mean = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?) dB", out.stderr)

@@ -26,12 +26,11 @@ import json
 import logging
 import math
 import re
-import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from .config import SFX_DIR, Config
 from .records import ClipCallout, ClipSpec, TranscriptWord
 
@@ -237,9 +236,9 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
     """
     if not events:
         # Nothing to add — still produce out_mp4 so callers have a uniform path.
-        subprocess.run([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
-                        "-movflags", "+faststart", str(out_mp4)],
-                       check=True, capture_output=True)
+        run_command([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
+                     "-movflags", "+faststart", str(out_mp4)],
+                    timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return True
 
     gain = float(cfg.sfx_gain)
@@ -267,9 +266,9 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
     n = in_idx + 1  # base + number of SFX actually added
     if n == 1:
         # No usable SFX inputs — copy through.
-        subprocess.run([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
-                        "-movflags", "+faststart", str(out_mp4)],
-                       check=True, capture_output=True)
+        run_command([resolve_executable("ffmpeg"), "-y", "-i", str(final_mp4), "-c", "copy",
+                     "-movflags", "+faststart", str(out_mp4)],
+                    timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return True
     mix = (
         "".join(mix_labels)
@@ -285,7 +284,8 @@ def apply_sfx(final_mp4: Path, events: list[SfxEvent], sfx_map: dict[str, list[P
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", str(out_mp4),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    proc = run_command(cmd, timeout=CLIP_TIMEOUT_S, capture_output=True, text=True,
+                       encoding="utf-8")
     if proc.returncode != 0:
         log.error("SFX mix failed for %s: %s", final_mp4.name, (proc.stderr or "")[-400:])
         return False

@@ -26,7 +26,7 @@ from pathlib import Path
 
 from ._files import atomic_write
 from ._media import probe_duration
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from .captions import slice_words_for_segments
 from .config import Config
 from .records import CleaningPlan, ClipManifest, Segment, StoryReview, TranscriptWord
@@ -347,7 +347,7 @@ def _apply_cuts_ffmpeg(input_path: Path, cuts: list[tuple[float, float]], out_pa
             "-movflags", "+faststart",
             str(out_path),
         ]
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return
 
     # Video cuts have frame precision. Audio must use sample-accurate trims:
@@ -383,7 +383,7 @@ def _apply_cuts_ffmpeg(input_path: Path, cuts: list[tuple[float, float]], out_pa
         "-movflags", "+faststart",
         str(out_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
 
 
 def _adjust_word_timings_after_cuts(

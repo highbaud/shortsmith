@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from pathlib import Path
 
 from ._files import atomic_write
 from ._media import probe_duration
-from ._process import resolve_executable
+from ._process import CLIP_TIMEOUT_S, SOURCE_TIMEOUT_S, resolve_executable, run_command
 from .clean_clips import plan_cleaning
 from .config import Config
 from .records import ClipManifest, ClipSpec, Segment, TranscriptWord
@@ -297,7 +296,7 @@ def _ffmpeg_cut_segments(
             str(out),
         ]
         log.debug("ffmpeg cut: %s -> %s (%.2f-%.2fs)", source.name, out.name, start, end)
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=SOURCE_TIMEOUT_S, check=True, capture_output=True)
         seg_paths.append(out)
     return seg_paths
 
@@ -319,7 +318,7 @@ def _ffmpeg_concat_with_xfade(
             "-movflags", "+faststart",
             str(out_path),
         ]
-        subprocess.run(cmd, check=True, capture_output=True)
+        run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
         return
 
     # Build complex xfade filter chain.
@@ -371,4 +370,4 @@ def _ffmpeg_concat_with_xfade(
         "-movflags", "+faststart",
         str(out_path),
     ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    run_command(cmd, timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)

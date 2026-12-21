@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts import build_metricool_payloads
+from shortsmith._process import CLIP_TIMEOUT_S, SOURCE_TIMEOUT_S
 
 
 def test_metricool_payloads_pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -101,16 +102,24 @@ def test_verify_deliverables_fail_line_pinned(
         "streams": [{"codec_type": "video", "width": 1080, "height": 1920}],
         "format": {"duration": "9"},
     }
-    monkeypatch.setattr(
-        subprocess, "run", lambda c, **k: subprocess.CompletedProcess(c, 0, stdout=json.dumps(info))
-    )
+    timeouts = []
+
+    def fake_probe(c, **k):
+        timeouts.append(k.get("timeout"))
+        return subprocess.CompletedProcess(c, 0, stdout=json.dumps(info))
+
+    monkeypatch.setattr(subprocess, "run", fake_probe)
     assert vd.main() == 1
+    assert timeouts and set(timeouts) == {CLIP_TIMEOUT_S}
     out = capsys.readouterr().out
     assert (
         "FAIL  z: zero-byte mp4; missing/empty caption .txt; metadata .json invalid; "
         "missing thumbnail .jpg\n"
     ) in out
     assert "FAIL  y: no audio stream; metadata missing title/description\n" in out
+
+
+_SMOKE_TIMEOUTS: dict[str, object] = {}
 
 
 def _run_smoke(
@@ -127,6 +136,8 @@ def _run_smoke(
 
     from scripts import smoke_test
 
+    timeouts = _SMOKE_TIMEOUTS
+    timeouts.clear()
     video = tmp_path / "sample.mp4"
     video.write_bytes(b"v")
     work = tmp_path / "work"
@@ -143,6 +154,7 @@ def _run_smoke(
     monkeypatch.setattr(smoke_test, "resolve_executable", lambda n: n)
 
     def fake_run(cmd, **kw):
+        timeouts[cmd[0]] = kw.get("timeout")
         if cmd[0] == "ffprobe":
             return subprocess.CompletedProcess(
                 cmd, probe_rc, stdout=json.dumps(probe_info), stderr="bad"
@@ -162,6 +174,7 @@ _GOOD = {
 def test_smoke_pass_and_fail_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     assert _run_smoke(tmp_path, monkeypatch, probe_info=_GOOD) == 0
     assert "[smoke] PASS" in capsys.readouterr().out
+    assert _SMOKE_TIMEOUTS == {"ffprobe": CLIP_TIMEOUT_S, "uv": SOURCE_TIMEOUT_S}
     bad = {
         "streams": [{"codec_type": "video", "width": 720, "height": 1280}],
         "format": {"duration": "0.1"},
@@ -175,6 +188,7 @@ def test_smoke_pass_and_fail_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "ERROR: ffprobe failed: bad" in capsys.readouterr().err
     assert _run_smoke(tmp_path, monkeypatch, probe_info=_GOOD, make_output=False) == 4
     assert _run_smoke(tmp_path, monkeypatch, probe_info=_GOOD, run_rc=7) == 7
+    assert _run_smoke(tmp_path, monkeypatch, probe_info=_GOOD, run_rc=124) == 124
     assert _run_smoke(tmp_path, monkeypatch, probe_info=_GOOD, words=[]) == 3
     # no video stream at all: sdur falls back to 0, dur 2 passes, dims fail
     assert (

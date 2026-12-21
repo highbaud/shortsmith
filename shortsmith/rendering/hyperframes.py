@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from shortsmith import config
+from shortsmith._process import SOURCE_TIMEOUT_S, run_command
 from shortsmith.config import hyperframes_cmd
 
 from .project_inputs import hyperframes_renders
@@ -33,8 +34,9 @@ def render_project(project_dir: Path, kit_root: Path, logger: logging.Logger) ->
         (project_dir / "renders").mkdir(exist_ok=True)
         command = hyperframes_cmd("render", relative.as_posix())
         logger.info("HyperFrames command: %s", command)
-        result = subprocess.run(
-            command, cwd=str(kit_root), capture_output=True, text=True, encoding="utf-8",
+        result = run_command(
+            command, timeout=SOURCE_TIMEOUT_S, cwd=str(kit_root), capture_output=True,
+            text=True, encoding="utf-8",
         )
         if result.returncode:
             logger.error("HyperFrames render failed for %s (exit=%d): %s", project_dir,

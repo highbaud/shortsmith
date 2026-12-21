@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import normalize
-from ._process import json_events, resolve_executable
+from ._process import CLIP_TIMEOUT_S, json_events, resolve_executable, run_command
 from .config import AUDIO_ENHANCE_PROJECT, Config
 from .records import ClipManifest
 
@@ -96,12 +96,12 @@ def _plan_jobs(
 
 def _extract_source(job: _EnhancementJob) -> None:
     log.debug("Extract audio: short-%02d", job.manifest["rank"])
-    subprocess.run([
+    run_command([
         resolve_executable("ffmpeg"), "-y",
         "-i", str(job.cleaned),
         "-vn", "-ac", "1", "-ar", "48000",
         str(job.src_wav),
-    ], check=True, capture_output=True)
+    ], timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
 
 
 def _cleanup_tmp(jobs: list[_EnhancementJob], tmp_dir: Path) -> None:
@@ -167,7 +167,7 @@ def _normalize_enhanced(job: _EnhancementJob, cfg: Config) -> None:
 
 def _mux_enhanced(job: _EnhancementJob) -> None:
     log.debug("Mux audio: short-%02d", job.manifest["rank"])
-    subprocess.run([
+    run_command([
         resolve_executable("ffmpeg"), "-y",
         "-i", str(job.cleaned),
         "-i", str(job.enh_wav),
@@ -177,7 +177,7 @@ def _mux_enhanced(job: _EnhancementJob) -> None:
         "-shortest",
         "-movflags", "+faststart",
         str(job.out_video),
-    ], check=True, capture_output=True)
+    ], timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
     job.manifest["enhanced_path"] = str(job.out_video)
 
 
@@ -209,7 +209,7 @@ def _run_clearvoice_batch(jobs: list[tuple[Path, Path]], log_prefix: str = "cv")
         encoding="utf-8",
     )
     try:
-        stdout, stderr = proc.communicate(input=payload, timeout=3600)
+        stdout, stderr = proc.communicate(input=payload, timeout=CLIP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
@@ -265,9 +265,9 @@ def _run_resemble(src_wav: Path, out_wav: Path) -> None:
     shutil.copy(src_wav, staged)
     for previous in tmp_out.glob(f"{src_wav.stem}*.wav"):
         previous.unlink()
-    subprocess.run([
+    run_command([
         resolve_executable("resemble-enhance"), str(tmp_in), str(tmp_out),
-    ], check=True, capture_output=True)
+    ], timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
     produced = list(tmp_out.glob(f"{src_wav.stem}*.wav"))
     if not produced:
         raise RuntimeError("Resemble Enhance produced no output")
@@ -281,9 +281,9 @@ def _run_deepfilter(src_wav: Path, out_wav: Path) -> None:
     tmp_out.mkdir(exist_ok=True)
     for previous in tmp_out.glob(f"{src_wav.stem}*.wav"):
         previous.unlink()
-    subprocess.run([
+    run_command([
         resolve_executable("deepFilter"), str(src_wav), "-o", str(tmp_out),
-    ], check=True, capture_output=True)
+    ], timeout=CLIP_TIMEOUT_S, check=True, capture_output=True)
     produced = list(tmp_out.glob(f"{src_wav.stem}*.wav"))
     if not produced:
         raise RuntimeError("DeepFilterNet produced no output")

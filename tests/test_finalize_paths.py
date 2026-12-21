@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from shortsmith._process import CLIP_TIMEOUT_S
 from shortsmith.config import Config
 from shortsmith.rendering import finalize, finalize_exports
 
@@ -142,4 +143,23 @@ def test_qa_probe_failure_is_logged_and_fails_qa(
     with caplog.at_level(logging.WARNING, logger="finalize"):
         assert finalize._qa_streams(tmp_path / "clip.mp4") == (False, 0, 0)
 
+    assert "QA probe failed for clip.mp4" in caplog.text
+
+
+def test_qa_probe_passes_the_clip_deadline_and_a_timeout_fails_qa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: list[dict] = []
+
+    def hanging_ffprobe(cmd, **kwargs):
+        seen.append(kwargs)
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(finalize, "resolve_executable", lambda name: name)
+    monkeypatch.setattr(finalize.subprocess, "run", hanging_ffprobe)
+
+    with caplog.at_level(logging.WARNING, logger="finalize"):
+        assert finalize._qa_streams(tmp_path / "clip.mp4") == (False, 0, 0)
+
+    assert seen[0]["timeout"] == CLIP_TIMEOUT_S
     assert "QA probe failed for clip.mp4" in caplog.text

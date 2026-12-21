@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging
 import re
-import subprocess
 from pathlib import Path
 
 from .._media import probe_duration
-from .._process import resolve_executable
+from .._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from ..config import Config
 from ._faces import (
     capture_size,
@@ -36,7 +35,7 @@ def _detect_cuts(src_video: Path, cfg: Config) -> list[float]:
     ignore in-shot motion, low enough to catch a cut to a different room.
     """
     thr = float(cfg.reframe_scene_threshold)
-    proc = subprocess.run(
+    proc = run_command(
         [
             resolve_executable("ffmpeg"),
             "-i",
@@ -47,6 +46,7 @@ def _detect_cuts(src_video: Path, cfg: Config) -> list[float]:
             "null",
             "-",
         ],
+        timeout=CLIP_TIMEOUT_S,
         capture_output=True,
         text=True,
         encoding="utf-8",

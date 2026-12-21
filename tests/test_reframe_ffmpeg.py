@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from shortsmith._process import CLIP_TIMEOUT_S
 from shortsmith.reframe import _ffmpeg
 
 SRC = Path("in.mp4")
@@ -36,7 +37,7 @@ class _Runner:
 @pytest.fixture
 def runner(monkeypatch) -> _Runner:
     fake = _Runner()
-    monkeypatch.setattr(_ffmpeg.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     monkeypatch.setattr(_ffmpeg, "resolve_executable", lambda name: f"/bin/{name}")
     return fake
 
@@ -57,7 +58,7 @@ def test_run_ffmpeg_vf_builds_the_exact_command(runner):
                 *MUX,
                 "out.mp4",
             ],
-            {"check": True, "capture_output": True},
+            {"timeout": CLIP_TIMEOUT_S, "check": True, "capture_output": True},
         )
     ]
 
@@ -82,7 +83,7 @@ def test_run_ffmpeg_filter_complex_maps_one_input_and_the_source_audio(runner):
                 *MUX,
                 "out.mp4",
             ],
-            {"check": True, "capture_output": True},
+            {"timeout": CLIP_TIMEOUT_S, "check": True, "capture_output": True},
         )
     ]
 
@@ -102,7 +103,7 @@ def test_ffmpeg_center_crop_has_no_gop_pinning(runner):
                 *MUX,
                 "out.mp4",
             ],
-            {"check": True, "capture_output": True},
+            {"timeout": CLIP_TIMEOUT_S, "check": True, "capture_output": True},
         )
     ]
 
@@ -116,7 +117,7 @@ def test_ffmpeg_center_crop_has_no_gop_pinning(runner):
     ],
 )
 def test_a_failing_ffmpeg_raises_called_process_error(monkeypatch, call):
-    monkeypatch.setattr(_ffmpeg.subprocess, "run", _Runner(returncode=1))
+    monkeypatch.setattr(subprocess, "run", _Runner(returncode=1))
     monkeypatch.setattr(_ffmpeg, "resolve_executable", lambda name: name)
     with pytest.raises(subprocess.CalledProcessError) as exc:
         call()

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ._process import resolve_executable
+from ._process import SOURCE_TIMEOUT_S, resolve_executable, run_command
 from .records import TranscriptWord
 
 log = logging.getLogger(__name__)
@@ -31,10 +31,10 @@ MIN_DYNAMIC_DB = 20.0   # p90 - floor below this: no silence to measure against
 def measure_levels(path: Path) -> tuple[np.ndarray, float] | None:
     """(10 ms dB levels, noise floor) of the audio, or None when it cannot be measured."""
     try:
-        raw = subprocess.run(
+        raw = run_command(
             [resolve_executable("ffmpeg"), "-v", "error", "-i", str(path), "-vn", "-ac", "1",
              "-ar", str(SR), "-f", "f32le", "-"],
-            check=True, capture_output=True,
+            timeout=SOURCE_TIMEOUT_S, check=True, capture_output=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
         log.warning("Word pauses: could not decode audio of %s (%s); word times unchanged",

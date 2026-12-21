@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import names, transcribe
 from ._files import atomic_write
-from ._process import json_events, resolve_executable
+from ._process import SOURCE_TIMEOUT_S, json_events, resolve_executable
 from .config import WHISPERX_ALIGN_PROJECT, Config
 from .records import ClipManifest, TranscriptWord, current_media
 from .story_review import approval
@@ -151,7 +151,7 @@ def _run_whisperx_batch(jobs: list[tuple[Path, Path]], cfg: Config) -> set[str]:
         env={**os.environ, "WHISPERX_INITIAL_PROMPT": cfg.whisper_initial_prompt or ""},
     )
     try:
-        stdout, stderr = proc.communicate(input=json.dumps(manifest), timeout=7200)
+        stdout, stderr = proc.communicate(input=json.dumps(manifest), timeout=SOURCE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         # Leave nothing holding the GPU: the caller falls back to in-process
         # faster-whisper, which would collide with an abandoned whisperx.

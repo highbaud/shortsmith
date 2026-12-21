@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import webbrowser
@@ -14,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from shortsmith._files import atomic_write
+from shortsmith._process import SOURCE_TIMEOUT_S, run_command
 from shortsmith.config import REPO_ROOT, Config
 from shortsmith.records import TranscriptWord
 from shortsmith.vfx import plan_vfx_events
@@ -179,7 +179,7 @@ def _run_remotion(
             f"--props={props_file}",
             f"--public-dir={short_dir}",
         )
-        subprocess.run(cmd, cwd=REMOTION_DIR, check=True)
+        run_command(cmd, timeout=SOURCE_TIMEOUT_S, cwd=REMOTION_DIR, check=True)
     finally:
         props_file.unlink(missing_ok=True)
         if staged_base is not None:

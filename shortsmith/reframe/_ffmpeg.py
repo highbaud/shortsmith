@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
-from .._process import resolve_executable
+from .._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 
 # x264 settings the reframe outputs share. `_ENCODE_ARGS` also pins the GOP,
 # which every path sets except the center-crop fallback below, so that one
@@ -16,7 +15,7 @@ _ENCODE_ARGS = [*_X264_ARGS, "-g", "30", "-keyint_min", "30", *_MUX_ARGS]
 
 
 def run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
-    subprocess.run(
+    run_command(
         [
             resolve_executable("ffmpeg"),
             "-y",
@@ -27,6 +26,7 @@ def run_ffmpeg_vf(src_video: Path, out_video: Path, vf: str) -> None:
             *_ENCODE_ARGS,
             str(out_video),
         ],
+        timeout=CLIP_TIMEOUT_S,
         check=True,
         capture_output=True,
     )
@@ -39,7 +39,7 @@ def run_ffmpeg_filter_complex(src_video: Path, out_video: Path, filtergraph: str
     doubles the audio on a two-up source, because each input carries its own
     copy of the same track.
     """
-    subprocess.run(
+    run_command(
         [
             resolve_executable("ffmpeg"),
             "-y",
@@ -54,6 +54,7 @@ def run_ffmpeg_filter_complex(src_video: Path, out_video: Path, filtergraph: str
             *_ENCODE_ARGS,
             str(out_video),
         ],
+        timeout=CLIP_TIMEOUT_S,
         check=True,
         capture_output=True,
     )
@@ -61,7 +62,7 @@ def run_ffmpeg_filter_complex(src_video: Path, out_video: Path, filtergraph: str
 
 def ffmpeg_center_crop(src_video: Path, out_video: Path) -> None:
     """Dumb fallback: center-crop 9:16 strip."""
-    subprocess.run(
+    run_command(
         [
             resolve_executable("ffmpeg"),
             "-y",
@@ -73,6 +74,7 @@ def ffmpeg_center_crop(src_video: Path, out_video: Path) -> None:
             *_MUX_ARGS,
             str(out_video),
         ],
+        timeout=CLIP_TIMEOUT_S,
         check=True,
         capture_output=True,
     )

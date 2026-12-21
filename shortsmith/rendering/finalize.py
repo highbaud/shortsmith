@@ -33,7 +33,7 @@ from typing import Literal
 
 from shortsmith import sfx
 from shortsmith._media import probe_duration as _probe_duration
-from shortsmith._process import resolve_executable
+from shortsmith._process import CLIP_TIMEOUT_S, resolve_executable, run_command
 from shortsmith.config import REPO_ROOT, Config
 from shortsmith.records import ClipSpec
 
@@ -227,10 +227,11 @@ def phase1_sfx(cfg: Config, sfx_map: dict[str, list[Path]], slugs: set[str] | No
 def _qa_streams(p: Path) -> tuple[bool, int, int]:
     """Quick QA probe: (has_audio, width, height). Cheap ffprobe, ~50ms."""
     try:
-        out = subprocess.run(
+        out = run_command(
             [resolve_executable("ffprobe"), "-v", "error", "-show_entries",
              "stream=codec_type,width,height", "-of", "json", str(p)],
-            check=True, capture_output=True, text=True, encoding="utf-8")
+            timeout=CLIP_TIMEOUT_S, check=True, capture_output=True, text=True,
+            encoding="utf-8")
         streams = json.loads(out.stdout).get("streams", [])
         has_audio = any(s.get("codec_type") == "audio" for s in streams)
         vid: dict = next((s for s in streams if s.get("codec_type") == "video"), {})

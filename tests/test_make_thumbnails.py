@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts import make_thumbnails as mt
+from shortsmith._process import CLIP_TIMEOUT_S
 
 
 class FakeFfmpeg:
@@ -17,9 +18,11 @@ class FakeFfmpeg:
 
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
+        self.timeouts: list[object] = []
 
     def __call__(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         self.commands.append(cmd)
+        self.timeouts.append(kwargs.get("timeout"))
         out = Path(cmd[-1])
         out.write_bytes(b"out:" + out.name.encode())
         return subprocess.CompletedProcess(cmd, 0)
@@ -94,6 +97,7 @@ def test_apply_thumbnail_with_freeze_runs_four_steps_and_replaces_deliverable(
 
     assert thumb == r / "thumb.jpg"
     assert ffmpeg.outputs == ["thumb.jpg", "_freeze.mp4", "_thumb_concat.mp4", "_thumb_poster.mp4"]
+    assert ffmpeg.timeouts == [CLIP_TIMEOUT_S] * 4
     assert ffmpeg.commands[0][ffmpeg.commands[0].index("-ss") + 1] == "1.25"
     assert "0.5" == ffmpeg.commands[1][ffmpeg.commands[1].index("-t") + 1]
     assert "1080x1920" in ffmpeg.commands[1]

@@ -21,6 +21,7 @@ from _source_broll_support import (  # noqa: F401
     routes,
 )
 
+from shortsmith._process import SOURCE_TIMEOUT_S
 from shortsmith.rendering import source_broll as sb
 from shortsmith.rendering import source_discovery
 
@@ -178,9 +179,11 @@ def test_grok_worker_uses_requested_low_cost_research_flags(
     source, dest = tmp_path / "input.json", tmp_path / "output.json"
     source.write_text(json.dumps({"prompt": "Search X (Twitter) for original Ripple posts"}))
     calls = []
+    deadlines = []
 
     def run(command: list[str], **kwargs: object) -> object:
         calls.append(command)
+        deadlines.append(kwargs["timeout"])
         return types.SimpleNamespace(returncode=0, stdout="[]")
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -188,6 +191,7 @@ def test_grok_worker_uses_requested_low_cost_research_flags(
     assert source_discovery.main() is None
     assert calls[0][:6] == [str(grok_runtime), "--single", "--model", "grok-build", "--reasoning-effort", "low"]
     assert json.loads(dest.read_text()) == {"stdout": "[]", "returncode": 0}
+    assert deadlines == [SOURCE_TIMEOUT_S]
 
 
 def test_x_discovery_proposes_real_posts_through_hidden_worker(
@@ -219,3 +223,28 @@ def test_tweet_account_name_cannot_verify_a_different_event(tmp_path: Path, monk
     tweet_routes(monkeypatch, text="We funded a charity concert.")
     assert sb.generate(tmp_path, WORDS, GAPS) == []
     assert "concrete event subject" in (tmp_path / sb.REVIEW).read_text()
+
+
+def _hang(command: list[str], **kwargs: object) -> object:
+    if Path(command[0]).stem.lower() == "wscript":
+        # The hidden launcher has no deadline; its worker runs Grok under one.
+        assert "timeout" not in kwargs
+        source_discovery._worker(Path(command[-2]), Path(command[-1]))
+        return types.SimpleNamespace(returncode=0)
+    raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+
+def test_grok_timeout_is_exit_124_on_the_direct_path(
+    monkeypatch: pytest.MonkeyPatch, grok_runtime: Path
+) -> None:
+    monkeypatch.setattr(subprocess, "run", _hang)
+    assert source_discovery._grok_process("prompt").returncode == 124
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the hidden worker route is Windows only")
+def test_grok_timeout_reads_as_exit_124_through_the_hidden_worker(
+    monkeypatch: pytest.MonkeyPatch, grok_runtime: Path
+) -> None:
+    monkeypatch.setattr(subprocess, "run", _hang)
+    with pytest.raises(RuntimeError, match=r"Grok discovery failed \(exit 124\)"):
+        source_discovery._grok_hidden("prompt")
