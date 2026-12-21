@@ -12,6 +12,7 @@ import tempfile
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from shortsmith._files import atomic_write
 from shortsmith.config import REPO_ROOT, Config
@@ -100,6 +101,29 @@ def _choose_band(face_top: float, face_bottom: float, platform: str) -> dict:
     return default  # face fills the frame — no clean spot, keep default
 
 
+def _sample_face_extents(
+    cv2: Any, cap: Any, detector: Any, total: int, H: int, thr: float
+) -> tuple[list[float], list[float]]:
+    """Face top and chin (fractions of frame height) from evenly spaced frames."""
+    tops: list[float] = []
+    bottoms: list[float] = []
+    n = 12
+    idxs = [int(total * i / (n + 1)) for i in range(1, n + 1)] if total > n else list(range(total))
+    for fi in idxs:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
+        ret, frame = cap.read()
+        if not ret:
+            continue
+        _, faces = detector.detect(frame)
+        if faces is not None and len(faces) > 0:
+            best = max(faces, key=lambda f: f[-1])
+            if float(best[-1]) >= thr:
+                y, h = float(best[1]), float(best[3])
+                tops.append(max(0.0, y / H))
+                bottoms.append(min(1.0, (y + h) / H))
+    return tops, bottoms
+
+
 def _face_aware_band(base_abs: Path, platform: str) -> dict:
     """Pick a caption safe-band that avoids the speaker's face.
 
@@ -133,22 +157,7 @@ def _face_aware_band(base_abs: Path, platform: str) -> dict:
         cap.release()
         return default
 
-    tops: list[float] = []
-    bottoms: list[float] = []
-    n = 12
-    idxs = [int(total * i / (n + 1)) for i in range(1, n + 1)] if total > n else list(range(total))
-    for fi in idxs:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, fi)
-        ret, frame = cap.read()
-        if not ret:
-            continue
-        _, faces = detector.detect(frame)
-        if faces is not None and len(faces) > 0:
-            best = max(faces, key=lambda f: f[-1])
-            if float(best[-1]) >= thr:
-                y, h = float(best[1]), float(best[3])
-                tops.append(max(0.0, y / H))
-                bottoms.append(min(1.0, (y + h) / H))
+    tops, bottoms = _sample_face_extents(cv2, cap, detector, total, H, thr)
     cap.release()
 
     if len(bottoms) < 3:
@@ -505,6 +514,77 @@ def _ambient_punches(busy: list[dict], duration: float) -> list[float]:
     return punches
 
 
+def _write_props(props: dict) -> Path:
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        json.dump(props, f, ensure_ascii=False)
+        return Path(f.name)
+
+
+def _run_remotion(
+    props_file: Path, out_path: Path, short_dir: Path, base_abs: Path, staged_base: Path | None
+) -> None:
+    try:
+        if staged_base is not None:
+            shutil.copy2(base_abs, staged_base)
+        from shortsmith.config import npx_cmd
+
+        cmd = npx_cmd(
+            "remotion",
+            "render",
+            ENTRY,
+            COMPOSITION,
+            str(out_path),
+            f"--props={props_file}",
+            f"--public-dir={short_dir}",
+        )
+        subprocess.run(cmd, cwd=REMOTION_DIR, check=True)
+    finally:
+        props_file.unlink(missing_ok=True)
+        if staged_base is not None:
+            staged_base.unlink(missing_ok=True)
+
+
+def _base_path(base_abs: Path, short_dir: Path) -> tuple[str, Path | None]:
+    """Base path relative to short_dir, plus the staging copy path if it lies outside."""
+    try:
+        return base_abs.relative_to(short_dir).as_posix(), None
+    except ValueError:
+        staged = short_dir / "renders" / f"_base{base_abs.suffix}"
+        return staged.relative_to(short_dir).as_posix(), staged
+
+
+def _finish(
+    short_dir: Path, broll: list[dict], sources: str | None, out_path: Path, open_after: bool
+) -> None:
+    """Write source credits, report the result, and optionally open it."""
+    source_slides = [s for s in broll if s.get("source_kind")]
+    credits = short_dir / "renders" / "source-credits.json"
+    if source_slides or credits.exists() or sources is not None:
+        atomic_write(
+            credits, json.dumps({"sources": source_slides}, indent=2, ensure_ascii=True) + "\n"
+        )
+    print(f"Done: {out_path}")
+    if open_after:
+        if sys.platform == "win32":
+            os.startfile(out_path)
+        else:
+            webbrowser.open(out_path.as_uri())
+
+
+def _drop_badges(broll: list[dict]) -> list[dict]:
+    dropped = sum(1 for s in broll if _is_badge(s))
+    if not dropped:
+        return broll
+    print(f"  split-stack: no backdrop room beside the panels; dropping {dropped} logo badge(s)")
+    return [s for s in broll if not _is_badge(s)]
+
+
+def _auto_band(base_abs: Path, platform: str, captions: bool) -> dict:
+    if captions:
+        return _face_aware_band(base_abs, platform)
+    return PLATFORM_BANDS.get(platform, PLATFORM_BANDS["generic"])
+
+
 def render(
     short_dir: Path,
     *,
@@ -533,12 +613,7 @@ def render(
     # copy inside renders/ (named _base.* so it's skipped by hyperframes_renders)
     # and clean it up after the render. The copy happens inside the render's
     # try block so an input error before the render never leaves it behind.
-    staged_base: Path | None = None
-    try:
-        base_rel = base_abs.relative_to(short_dir).as_posix()
-    except ValueError:
-        staged_base = short_dir / "renders" / f"_base{base_abs.suffix}"
-        base_rel = staged_base.relative_to(short_dir).as_posix()
+    base_rel, staged_base = _base_path(base_abs, short_dir)
 
     words = json.loads(words_path.read_text(encoding="utf-8")) if words_path.exists() else []
     words = _drop_fillers(words)
@@ -550,20 +625,10 @@ def render(
     # no room there, badges are dropped and every other slide stays.
     layout = _split_stack_layout(short_dir)
     badge_anchor = _logo_badge_anchor(layout) if layout else None
-    if layout and badge_anchor is None and any(_is_badge(s) for s in broll):
-        dropped = sum(1 for s in broll if _is_badge(s))
-        print(
-            f"  split-stack: no backdrop room beside the panels; dropping {dropped} logo badge(s)"
-        )
-        broll = [s for s in broll if not _is_badge(s)]
+    if layout and badge_anchor is None:
+        broll = _drop_badges(broll)
     clip_band = _clip_caption_band(short_dir)
-    band = clip_band
-    if band is None:
-        band = (
-            _face_aware_band(base_abs, platform)
-            if captions
-            else PLATFORM_BANDS.get(platform, PLATFORM_BANDS["generic"])
-        )
+    band = clip_band if clip_band is not None else _auto_band(base_abs, platform, captions)
     # Only shrink type for a clip-dictated band (split-stack). Leaving the
     # auto-placed bands on the fixed 96px keeps every existing short unchanged.
     caption_font = fit_caption_font(band) if clip_band else CAPTION_FONT_PX
@@ -603,9 +668,7 @@ def render(
     out_path = short_dir / "renders" / output
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
-        json.dump(props, f, ensure_ascii=False)
-        props_file = Path(f.name)
+    props_file = _write_props(props)
 
     print(f"Rendering {short_dir.name} -> {out_path.name}")
     print(
@@ -615,38 +678,9 @@ def render(
         f"punches={len(ambient_punches)}"
     )
 
-    try:
-        if staged_base is not None:
-            shutil.copy2(base_abs, staged_base)
-        from shortsmith.config import npx_cmd
+    _run_remotion(props_file, out_path, short_dir, base_abs, staged_base)
 
-        cmd = npx_cmd(
-            "remotion",
-            "render",
-            ENTRY,
-            COMPOSITION,
-            str(out_path),
-            f"--props={props_file}",
-            f"--public-dir={short_dir}",
-        )
-        subprocess.run(cmd, cwd=REMOTION_DIR, check=True)
-    finally:
-        props_file.unlink(missing_ok=True)
-        if staged_base is not None:
-            staged_base.unlink(missing_ok=True)
-
-    source_slides = [s for s in broll if s.get("source_kind")]
-    credits = short_dir / "renders" / "source-credits.json"
-    if source_slides or credits.exists() or sources is not None:
-        atomic_write(
-            credits, json.dumps({"sources": source_slides}, indent=2, ensure_ascii=True) + "\n"
-        )
-    print(f"Done: {out_path}")
-    if open_after:
-        if sys.platform == "win32":
-            os.startfile(out_path)
-        else:
-            webbrowser.open(out_path.as_uri())
+    _finish(short_dir, broll, sources, out_path, open_after)
     return out_path
 
 

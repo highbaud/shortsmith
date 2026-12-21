@@ -79,11 +79,8 @@ def _deep_norm(obj):
     return obj, False
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Strip hashtags + normalize dashes in captions and clip data.")
-    ap.add_argument("--dry-run", action="store_true", help="Report changes; write nothing.")
-    args = ap.parse_args()
-
+def _clean_captions(dry_run: bool) -> tuple[int, bool]:
+    """Clean caption .txt files; return (changed count, any read failure)."""
     txt = 0
     failed = False
     for p in _caption_files():
@@ -97,11 +94,16 @@ def main() -> int:
         if cleaned == original:
             continue
         txt += 1
-        print(f"{'WOULD CLEAN' if args.dry_run else 'cleaned'} txt: {p}")
-        if not args.dry_run:
+        print(f"{'WOULD CLEAN' if dry_run else 'cleaned'} txt: {p}")
+        if not dry_run:
             atomic_write(p, cleaned)
+    return txt, failed
 
+
+def _clean_clip_json(dry_run: bool) -> tuple[int, bool]:
+    """Clean clip json files; return (changed count, any read failure)."""
     js = 0
+    failed = False
     for p in _clip_json_files():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
@@ -113,13 +115,23 @@ def main() -> int:
         if not changed:
             continue
         js += 1
-        print(f"{'WOULD CLEAN' if args.dry_run else 'cleaned'} json: {p}")
-        if not args.dry_run:
+        print(f"{'WOULD CLEAN' if dry_run else 'cleaned'} json: {p}")
+        if not dry_run:
             atomic_write(p, json.dumps(new, indent=2, ensure_ascii=False))
+    return js, failed
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Strip hashtags + normalize dashes in captions and clip data.")
+    ap.add_argument("--dry-run", action="store_true", help="Report changes; write nothing.")
+    args = ap.parse_args()
+
+    txt, txt_failed = _clean_captions(args.dry_run)
+    js, js_failed = _clean_clip_json(args.dry_run)
 
     verb = "would change" if args.dry_run else "changed"
     print(f"\n{verb}: {txt} caption .txt, {js} clip-json files.")
-    return 1 if failed else 0
+    return 1 if txt_failed or js_failed else 0
 
 
 if __name__ == "__main__":

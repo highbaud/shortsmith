@@ -62,6 +62,22 @@ def _broll_keywords(project_dir: Path) -> list[str]:
     return uniq
 
 
+def _description(project_dir: Path, clip: dict) -> str:
+    caption_path = project_dir / "caption.txt"
+    if caption_path.exists():
+        return caption_path.read_text(encoding="utf-8").strip()
+    return (clip.get("instagram_caption") or "").strip()
+
+
+def _thumbnail_path(project_dir: Path) -> str | None:
+    base = f"{project_dir.parent.name}__{project_dir.name}"
+    if (ALL_DIR / f"{base}.jpg").exists():
+        return str(ALL_DIR / f"{base}.jpg")
+    if (project_dir / "renders" / "thumb.jpg").exists():
+        return str(project_dir / "renders" / "thumb.jpg")
+    return None
+
+
 def build_project_metadata(project_dir: Path, clips_by_rank: dict[int, dict]) -> dict | None:
     m = re.match(r"short-(\d+)-", project_dir.name)
     if not m:
@@ -69,22 +85,13 @@ def build_project_metadata(project_dir: Path, clips_by_rank: dict[int, dict]) ->
     rank = int(m.group(1))
     clip = clips_by_rank.get(rank, {})
     deliverable = project_inputs.finalized_deliverable(project_dir)
-    caption_path = project_dir / "caption.txt"
-    description = caption_path.read_text(encoding="utf-8").strip() if caption_path.exists() else \
-        (clip.get("instagram_caption") or "").strip()
+    description = _description(project_dir, clip)
 
     hook = clip.get("hook") or {}
     keywords = _broll_keywords(project_dir)
     overline = (hook.get("overline") or "").strip()
     if overline and overline not in keywords:
         keywords.insert(0, overline)
-
-    thumbnail_path = None
-    base = f"{project_dir.parent.name}__{project_dir.name}"
-    if (ALL_DIR / f"{base}.jpg").exists():
-        thumbnail_path = str(ALL_DIR / f"{base}.jpg")
-    elif (project_dir / "renders" / "thumb.jpg").exists():
-        thumbnail_path = str(project_dir / "renders" / "thumb.jpg")
 
     return {
         "source": project_dir.parent.name,
@@ -100,7 +107,7 @@ def build_project_metadata(project_dir: Path, clips_by_rank: dict[int, dict]) ->
         "duration_seconds": round(project_inputs.probe_duration(deliverable), 2) if deliverable else None,
         "width": 1080,
         "height": 1920,
-        "thumbnail": thumbnail_path,
+        "thumbnail": _thumbnail_path(project_dir),
         "deliverable": str(deliverable) if deliverable else None,
     }
 

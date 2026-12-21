@@ -26,7 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 VIDEO = REPO_ROOT / "examples" / "sample_clip.mp4"
 
 
-def main() -> int:
+def _preflight() -> int | None:
+    """Return an exit code if a required tool or the sample clip is missing."""
     missing_tools = [t for t in ("ffprobe", "uv") if shutil.which(t) is None]
     if missing_tools:
         print(f"ERROR: not on PATH: {', '.join(missing_tools)}", file=sys.stderr)
@@ -41,23 +42,11 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    return None
 
-    cfg = config.Config()
-    work_dir = config.make_work_dir(VIDEO)
-    print(f"[smoke] work dir: {work_dir}")
 
-    # Step 1: actually transcribe (faster-whisper on ~10s of audio is fast on CPU int8).
-    transcript_path = work_dir / "transcript.json"
-    if not transcript_path.exists():
-        print("[smoke] running step 1 (transcribe)")
-        transcribe.transcribe(VIDEO, transcript_path, cfg, reuse_existing=False)
-    words = json.loads(transcript_path.read_text(encoding="utf-8"))
-    if not words:
-        print("ERROR: transcript empty — clip has no detected speech?", file=sys.stderr)
-        return 3
-    print(f"[smoke] transcribed {len(words)} words")
-
-    # Step 2: hand-crafted clips.json so no Claude API call.
+def _write_clips(work_dir: Path, words: list[dict]) -> None:
+    """Hand-crafted clips.json so no Claude API call."""
     end_time = min(words[-1]["end"], 8.0)
     clips = [
         {
@@ -75,34 +64,8 @@ def main() -> int:
     ]
     atomic_write(work_dir / "clips.json", json.dumps(clips, indent=2))
 
-    # Steps 3-8: cut, clean, retranscribe, reframe, scaffold. No audio enhance.
-    cmd = [
-        resolve_executable("uv"), "run", "shortsmith", "run", str(VIDEO),
-        "--from-step", "3",
-        "--no-enhance",
-        "--max-clips", "1",
-    ]
-    print(f"[smoke] running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=REPO_ROOT)
-    if result.returncode != 0:
-        return result.returncode
 
-    # Verify outputs.
-    vertical = work_dir / "vertical" / "short-01.mp4"
-    if not vertical.exists():
-        print(f"ERROR: expected output missing: {vertical}", file=sys.stderr)
-        return 4
-
-    # ffprobe sanity check
-    probe = subprocess.run(
-        [resolve_executable("ffprobe"), "-v", "error", "-print_format", "json",
-         "-show_streams", "-show_format", str(vertical)],
-        capture_output=True, text=True, encoding="utf-8",
-    )
-    if probe.returncode != 0:
-        print(f"ERROR: ffprobe failed: {probe.stderr}", file=sys.stderr)
-        return 5
-    info = json.loads(probe.stdout)
+def _streams_ok(info: dict) -> bool:
     streams = info.get("streams", [])
     vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
     astream = next((s for s in streams if s.get("codec_type") == "audio"), None)
@@ -122,11 +85,66 @@ def main() -> int:
     if max(dur, sdur) < 0.5:
         print(f"FAIL: output too short ({max(dur, sdur)}s)", file=sys.stderr)
         ok = False
+    return ok
 
-    if ok:
+
+def _check_output(vertical: Path) -> int:
+    """ffprobe sanity check of the rendered short; return the exit code."""
+    probe = subprocess.run(
+        [resolve_executable("ffprobe"), "-v", "error", "-print_format", "json",
+         "-show_streams", "-show_format", str(vertical)],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    if probe.returncode != 0:
+        print(f"ERROR: ffprobe failed: {probe.stderr}", file=sys.stderr)
+        return 5
+    if _streams_ok(json.loads(probe.stdout)):
         print(f"[smoke] PASS — {vertical} is 1080x1920 with audio")
         return 0
     return 6
+
+
+def main() -> int:
+    early = _preflight()
+    if early is not None:
+        return early
+
+    cfg = config.Config()
+    work_dir = config.make_work_dir(VIDEO)
+    print(f"[smoke] work dir: {work_dir}")
+
+    # Step 1: actually transcribe (faster-whisper on ~10s of audio is fast on CPU int8).
+    transcript_path = work_dir / "transcript.json"
+    if not transcript_path.exists():
+        print("[smoke] running step 1 (transcribe)")
+        transcribe.transcribe(VIDEO, transcript_path, cfg, reuse_existing=False)
+    words = json.loads(transcript_path.read_text(encoding="utf-8"))
+    if not words:
+        print("ERROR: transcript empty — clip has no detected speech?", file=sys.stderr)
+        return 3
+    print(f"[smoke] transcribed {len(words)} words")
+
+    # Step 2: hand-crafted clips.json so no Claude API call.
+    _write_clips(work_dir, words)
+
+    # Steps 3-8: cut, clean, retranscribe, reframe, scaffold. No audio enhance.
+    cmd = [
+        resolve_executable("uv"), "run", "shortsmith", "run", str(VIDEO),
+        "--from-step", "3",
+        "--no-enhance",
+        "--max-clips", "1",
+    ]
+    print(f"[smoke] running: {' '.join(cmd)}")
+    result = subprocess.run(cmd, cwd=REPO_ROOT)
+    if result.returncode != 0:
+        return result.returncode
+
+    # Verify outputs.
+    vertical = work_dir / "vertical" / "short-01.mp4"
+    if not vertical.exists():
+        print(f"ERROR: expected output missing: {vertical}", file=sys.stderr)
+        return 4
+    return _check_output(vertical)
 
 
 if __name__ == "__main__":

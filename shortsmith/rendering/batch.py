@@ -37,31 +37,15 @@ def run_batch(
     pipeline_fail, render_fail, done = [], [], 0
     for index, wd in enumerate(work_dirs, 1):
         try:
-            video = next((v for v in video_dir.iterdir()
-                          if v.is_file() and v.suffix.lower() in VIDEO_EXTENSIONS
-                          and slugify(v.stem)[:60] == wd.name), None)
-            if video is None:
-                raise FileNotFoundError(f"No source video for {wd} in {video_dir}")
-            logger.info("[%d/%d] === %s ===", index, len(work_dirs), video.name)
-            if pending_marker is not None:
-                (wd / pending_marker).write_text("pending", encoding="ascii")
-            if before_pipeline is not None:
-                before_pipeline(wd)
-            command = [resolve_executable("uv"), "run", "shortsmith", "run", str(video),
-                       "--from-step", str(from_step)]
-            logger.info("$ %s", shlex.join(command))
-            started = time.time()
-            result = subprocess.run(command, cwd=str(project_root), capture_output=True,
-                                    text=True, encoding="utf-8")
-            if result.returncode:
-                logger.error("FAIL pipeline %s (exit=%d)\n%s", video.name, result.returncode,
-                             result.stderr or result.stdout or "")
-                pipeline_fail.append(video.name)
-                continue
-            logger.info("[%d/%d] pipeline %.0fs", index, len(work_dirs), time.time() - started)
+            video = _prepare_source(wd, video_dir, index, len(work_dirs), logger,
+                                    pending_marker, before_pipeline)
+            failure = _run_pipeline(video, from_step, project_root, index, len(work_dirs), logger)
         except (OSError, subprocess.SubprocessError) as exc:
             logger.error("FAIL pipeline %s: %s", wd.name, exc)
             pipeline_fail.append(wd.name)
+            continue
+        if failure:
+            pipeline_fail.append(video.name)
             continue
 
         output_dir = output_root / wd.name
@@ -93,3 +77,40 @@ def run_batch(
                 logger.error("Cannot record completed work for %s: %s", wd, exc)
                 render_fail.append(wd.name)
     return pipeline_fail, render_fail, done
+
+
+def _prepare_source(
+    wd: Path, video_dir: Path, index: int, total: int, logger: logging.Logger,
+    pending_marker: str | None, before_pipeline: Callable[[Path], None] | None,
+) -> Path:
+    """Find the source video and run the pre-pipeline side effects."""
+    video = next((v for v in video_dir.iterdir()
+                  if v.is_file() and v.suffix.lower() in VIDEO_EXTENSIONS
+                  and slugify(v.stem)[:60] == wd.name), None)
+    if video is None:
+        raise FileNotFoundError(f"No source video for {wd} in {video_dir}")
+    logger.info("[%d/%d] === %s ===", index, total, video.name)
+    if pending_marker is not None:
+        (wd / pending_marker).write_text("pending", encoding="ascii")
+    if before_pipeline is not None:
+        before_pipeline(wd)
+    return video
+
+
+def _run_pipeline(
+    video: Path, from_step: int, project_root: Path, index: int, total: int,
+    logger: logging.Logger,
+) -> bool:
+    """Run the pipeline for one video. Returns True when it exited non-zero."""
+    command = [resolve_executable("uv"), "run", "shortsmith", "run", str(video),
+               "--from-step", str(from_step)]
+    logger.info("$ %s", shlex.join(command))
+    started = time.time()
+    result = subprocess.run(command, cwd=str(project_root), capture_output=True,
+                            text=True, encoding="utf-8")
+    if result.returncode:
+        logger.error("FAIL pipeline %s (exit=%d)\n%s", video.name, result.returncode,
+                     result.stderr or result.stdout or "")
+        return True
+    logger.info("[%d/%d] pipeline %.0fs", index, total, time.time() - started)
+    return False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,89 @@ class RenderStats:
     broll_failures: int = 0
 
 
+def _captions_enabled(project_dir: Path, captions: bool) -> bool:
+    """Per-clip caption opt-out: a clip with "captions": false in _clips.json
+    keeps the source's own (e.g. burned-in) captions and skips shortsmith's
+    caption layer. Anything else defaults to captions on."""
+    clip = project_inputs.clip_for(project_dir)
+    if clip is not None and clip.get("captions") is False:
+        if captions:
+            print(f"  {project_dir.name}: captions off (clip opted out, keeping source captions)")
+        return False
+    return captions
+
+
+def _skip_if_fresh(
+    project_dir: Path,
+    base: Path,
+    out_path: Path,
+    stamp: Callable[[], render_stamp.ComputedStamp],
+    enabled: frozenset[str],
+    sources: str | None,
+    stats: RenderStats,
+) -> Path | None:
+    """Return out_path when the existing render is current (counted in stats)."""
+    prior = render_stamp.read_stamp(project_dir)
+    current = stamp()
+    if prior is None and not render_stamp.has_stamp(project_dir):
+        source_override = (
+            sources is not None or bool(enabled) or (project_dir / "broll.sources.json").exists()
+        )
+        if not source_override and out_path.stat().st_mtime >= base.stat().st_mtime:
+            stats.legacy_skipped += 1
+            print(
+                f"  skip {project_dir.name}: rendered before render stamps existed "
+                "and newer than its base (--force to rebuild)"
+            )
+            return out_path
+        return None
+    if render_stamp.is_current(project_dir, current, out_path):
+        stats.current += 1
+        print(f"  skip {project_dir.name}: final_remotion.mp4 is current")
+        return out_path
+    print(
+        f"  {project_dir.name}: changed since the last render: "
+        f"{', '.join(render_stamp.changed_inputs(prior, current))}"
+    )
+    return None
+
+
+def _generate_broll(
+    project_dir: Path, enabled: frozenset[str], sources: str | None, stats: RenderStats
+) -> bool:
+    """(Re)generate the heuristic b-roll. A failure does not block the captioned
+    render, which still adds value on its own, but it is counted and shouted:
+    the render then uses the previous broll.auto.json, if any. Returns whether
+    generation completed."""
+    try:
+        generated = gen_broll.generate(
+            project_dir, heuristic=True, cap=6, dry_run=False, sources=sources
+        )
+        if enabled and generated is None:
+            source_broll.record_no_free_gaps(project_dir)
+    except SystemExit as e:
+        detail = str(e)
+    except Exception as e:  # noqa: BLE001 - counted, not fatal
+        detail = repr(e)
+    else:
+        return True
+    stats.broll_failures += 1
+    print(
+        f"  !! b-roll generation FAILED for {project_dir.name}: {detail} "
+        "(rendering with the previous broll.auto.json, if any)"
+    )
+    return False
+
+
+def _record_stamp(
+    project_dir: Path, stamp: Callable[[], render_stamp.ComputedStamp], *, drop: bool
+) -> None:
+    if drop:
+        render_stamp.stamp_path(project_dir).unlink(missing_ok=True)
+    else:
+        render_stamp.write_stamp(project_dir, stamp())
+
+
 def apply_remotion(
     project_dir: Path,
     *,
@@ -32,7 +116,7 @@ def apply_remotion(
 ) -> Path | None:
     """Render renders/final_remotion.mp4 for one short. Returns its path, or
     None if there's no Hyperframes base render to layer onto."""
-    stats = stats if stats is not None else RenderStats()
+    stats = stats or RenderStats()
     project_dir = Path(project_dir).resolve()
     enabled = source_broll.enabled_sources(project_dir, sources)
 
@@ -45,15 +129,7 @@ def apply_remotion(
     out_path = project_dir / "renders" / "final_remotion.mp4"
     has_words = (project_dir / "assets" / "words.json").exists()
 
-    # Per-clip caption opt-out: a clip with "captions": false in _clips.json
-    # keeps the source's own (e.g. burned-in) captions and skips shortsmith's
-    # caption layer. Anything else defaults to captions on.
-    clip = project_inputs.clip_for(project_dir)
-    if clip is not None and clip.get("captions") is False:
-        if captions:
-            print(f"  {project_dir.name}: captions off (clip opted out, keeping source captions)")
-        captions = False
-    captions = captions and has_words
+    captions = _captions_enabled(project_dir, captions) and has_words
 
     def stamp() -> render_stamp.ComputedStamp:
         return render_stamp.compute_stamp(
@@ -71,58 +147,16 @@ def apply_remotion(
     # unasked; --force rebuilds it. A short whose stamp file is there but
     # unreadable is NOT legacy: it was stamped once, so it re-renders rather
     # than falling back to the weaker mtime rule.
-    retry_sources = broll and has_words and source_broll.should_retry(project_dir, enabled)
-    if not force and not retry_sources and out_path.exists():
-        prior = render_stamp.read_stamp(project_dir)
-        current = stamp()
-        if prior is None and not render_stamp.has_stamp(project_dir):
-            source_override = (
-                sources is not None
-                or bool(enabled)
-                or (project_dir / "broll.sources.json").exists()
-            )
-            if not source_override and out_path.stat().st_mtime >= base.stat().st_mtime:
-                stats.legacy_skipped += 1
-                print(
-                    f"  skip {project_dir.name}: rendered before render stamps existed "
-                    "and newer than its base (--force to rebuild)"
-                )
-                return out_path
-        elif render_stamp.is_current(project_dir, current, out_path):
-            stats.current += 1
-            print(f"  skip {project_dir.name}: final_remotion.mp4 is current")
-            return out_path
-        else:
-            print(
-                f"  {project_dir.name}: changed since the last render: "
-                f"{', '.join(render_stamp.changed_inputs(prior, current))}"
-            )
+    use_broll = broll and has_words
+    retry_sources = use_broll and source_broll.should_retry(project_dir, enabled)
+    if not (force or retry_sources) and out_path.exists():
+        skipped = _skip_if_fresh(project_dir, base, out_path, stamp, enabled, sources, stats)
+        if skipped is not None:
+            return skipped
 
-    # (Re)generate the heuristic b-roll. A failure does not block the captioned
-    # render, which still adds value on its own, but it is counted and shouted:
-    # the render then uses the previous broll.auto.json, if any.
     broll_complete = True
-    if broll and has_words:
-        try:
-            generated = gen_broll.generate(
-                project_dir, heuristic=True, cap=6, dry_run=False, sources=sources
-            )
-            if enabled and generated is None:
-                source_broll.record_no_free_gaps(project_dir)
-        except SystemExit as e:
-            broll_complete = False
-            stats.broll_failures += 1
-            print(
-                f"  !! b-roll generation FAILED for {project_dir.name}: {e} "
-                "(rendering with the previous broll.auto.json, if any)"
-            )
-        except Exception as e:  # noqa: BLE001 - counted, not fatal
-            broll_complete = False
-            stats.broll_failures += 1
-            print(
-                f"  !! b-roll generation FAILED for {project_dir.name}: {e!r} "
-                "(rendering with the previous broll.auto.json, if any)"
-            )
+    if use_broll:
+        broll_complete = _generate_broll(project_dir, enabled, sources, stats)
 
     out = render_remotion.render(
         project_dir,
@@ -137,10 +171,7 @@ def apply_remotion(
     )
     # Stamped after b-roll generation so the photo state it records is the one
     # the render used (a photo fetched during generation is part of it).
-    if enabled and not broll_complete:
-        render_stamp.stamp_path(project_dir).unlink(missing_ok=True)
-    else:
-        render_stamp.write_stamp(project_dir, stamp())
+    _record_stamp(project_dir, stamp, drop=bool(enabled) and not broll_complete)
     stats.rendered += 1
     return out
 

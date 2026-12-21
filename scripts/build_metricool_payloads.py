@@ -92,7 +92,7 @@ def _slots(start: date, per_day: int, times: list[str], count: int, tz: str):
     return out
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Build Metricool createScheduledPost payloads (no secrets).")
     ap.add_argument("--all-dir", required=True, type=Path, help="Consolidated _all/ folder (mp4 + txt + json).")
     ap.add_argument("--url-map", required=True, type=Path, help='JSON {"<base>.mp4": "https://...media url"}.')
@@ -107,8 +107,13 @@ def main() -> int:
     ap.add_argument("--order", choices=["score", "name"], default="score",
                     help="Schedule order: best viral_score first (default) or filename.")
     ap.add_argument("--out", type=Path, default=Path("metricool_payloads.json"))
-    args = ap.parse_args()
+    return ap
 
+
+def _validate_args(
+    ap: argparse.ArgumentParser, args: argparse.Namespace,
+) -> tuple[list[str], list[str]]:
+    """Exit via ap.error on bad input; return the cleaned (networks, times)."""
     if not args.blog_id:
         ap.error("--blog-id (or SHORTSMITH_METRICOOL_BLOG_ID) is required.")
     if not args.all_dir.is_dir():
@@ -125,18 +130,19 @@ def main() -> int:
         parts = t.split(":")
         if len(parts) != 2 or not all(part.isdigit() for part in parts):
             ap.error(f"--times entries must be HH:MM (got {t!r}).")
-    url_map = json.loads(args.url_map.read_text(encoding="utf-8"))
-    start = datetime.strptime(args.start, "%Y-%m-%d").date()
+    return networks, times
 
-    # Collect shorts that have a caption + a media URL.
+
+def _collect_items(all_dir: Path, url_map: dict) -> list[dict]:
+    """Collect shorts that have a caption + a media URL."""
     items = []
-    for txt in sorted(args.all_dir.glob("*.txt")):
+    for txt in sorted(all_dir.glob("*.txt")):
         base = txt.stem
         media = url_map.get(f"{base}.mp4") or url_map.get(base)
         if not media:
             continue  # only schedule clips that survived curation / have a URL
         caption = txt.read_text(encoding="utf-8").strip()
-        meta = _read_metadata(args.all_dir / f"{base}.json")
+        meta = _read_metadata(all_dir / f"{base}.json")
         items.append({
             "base": base,
             "media": media,
@@ -145,24 +151,39 @@ def main() -> int:
             "tags": [str(k) for k in (meta.get("keywords") or [])][:10],
             "score": meta.get("viral_score") or 0,
         })
+    return items
 
+
+def _build_payload(
+    it: dict, iso: str, pub: dict, blog_id: str, networks: list[str], tz: str,
+) -> dict:
+    info = {
+        "autoPublish": True, "draft": False,
+        "text": it["caption"],
+        "media": [it["media"]], "mediaAltText": [],
+        "shortener": False, "smartLinkData": {"ids": []}, "firstCommentText": "",
+        "publicationDate": pub,
+        "providers": [{"network": n} for n in networks],
+        **_network_data(networks, _caption_first_line(it["caption"]) or it["title"], it["tags"]),
+    }
+    return {"blogId": str(blog_id), "date": f"{iso}{_tz_offset_hint(tz)}",
+            "base": it["base"], "info": info}
+
+
+def main() -> int:
+    ap = _build_parser()
+    args = ap.parse_args()
+    networks, times = _validate_args(ap, args)
+    url_map = json.loads(args.url_map.read_text(encoding="utf-8"))
+    start = datetime.strptime(args.start, "%Y-%m-%d").date()
+
+    items = _collect_items(args.all_dir, url_map)
     if args.order == "score":
         items.sort(key=lambda x: (-(x["score"] or 0), x["base"]))
 
     slots = _slots(start, args.per_day, times, len(items), args.tz)
-    payloads = []
-    for it, (iso, pub) in zip(items, slots, strict=True):
-        info = {
-            "autoPublish": True, "draft": False,
-            "text": it["caption"],
-            "media": [it["media"]], "mediaAltText": [],
-            "shortener": False, "smartLinkData": {"ids": []}, "firstCommentText": "",
-            "publicationDate": pub,
-            "providers": [{"network": n} for n in networks],
-            **_network_data(networks, _caption_first_line(it["caption"]) or it["title"], it["tags"]),
-        }
-        payloads.append({"blogId": str(args.blog_id), "date": f"{iso}{_tz_offset_hint(args.tz)}",
-                         "base": it["base"], "info": info})
+    payloads = [_build_payload(it, iso, pub, args.blog_id, networks, args.tz)
+                for it, (iso, pub) in zip(items, slots, strict=True)]
 
     atomic_write(args.out, json.dumps(payloads, indent=2, ensure_ascii=False))
     print(f"Wrote {len(payloads)} payloads -> {args.out} "
