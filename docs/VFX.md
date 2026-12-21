@@ -71,7 +71,7 @@ Pure Python lives in `shortsmith/vfx.py:plan_vfx_events()`. It reads the same
 `clip` spec (`hook`, `callouts`) and aligned `words.json` that drives SFX, so
 audio + visual punctuation always land on the same frame.
 
-The render path: `shortsmith/rendering/render_remotion.py` calls `plan_vfx_events()`,
+The render path: `shortsmith/rendering/render_remotion/_render.py` calls `plan_vfx_events()`,
 serializes the list as `vfxEvents` in the Remotion props JSON, and the
 `<Short>` component reads it from `ShortProps` and renders one `<Sequence>`
 per glare/flash event plus a single `useZoomPunchScale(events)` hook that

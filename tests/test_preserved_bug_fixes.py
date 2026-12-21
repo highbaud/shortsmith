@@ -11,7 +11,8 @@ import sys
 import pytest
 
 from scripts import calibrate
-from shortsmith.rendering import add_sfx, render_remotion
+from shortsmith.rendering import add_sfx
+from shortsmith.rendering.render_remotion import _broll_spec
 
 
 class TestAddSfxSkipsStagedTemps:
@@ -53,7 +54,7 @@ def test_an_unreadable_broll_auto_json_does_not_escape_the_merge(tmp_path, monke
     short.mkdir()
     auto = short / "broll.auto.json"
     auto.mkdir()          # a directory reads as OSError, not a decode error
-    merged = render_remotion._merge_broll(short, None)
+    merged = _broll_spec.merge_broll(short, None)
     assert merged == []
 
 

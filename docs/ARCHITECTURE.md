@@ -184,7 +184,7 @@ from `shortsmith.config.REPO_ROOT`.
 
 **B-roll selection.** `shortsmith/rendering/gen_broll.py` reads the clip's words.json, identifies named brands (`shortsmith/rendering/brand_logos.py`: title-verified Simple Icons → Wikidata P154 → vectorlogo.zone) and persons (`shortsmith/rendering/person_photos.py`: name → verified Wikidata entity → photos bound to that entity), times them to the spoken word, and writes `broll.auto.json`. Both resolvers share `shortsmith/rendering/wikidata.py` and drop the slide rather than show an unverified asset.
 
-**Render** — `shortsmith/rendering/render_remotion.py` invokes the Remotion project at `remotion/` (React + Remotion 4.0). Loads the Hyperframes `final.mp4` as a base layer, overlays word-by-word captions tied to `assets/words.json` timings, and inserts b-roll picks at their `broll.auto.json` timestamps. Output: `<project>/renders/final_remotion.mp4`.
+**Render** — `shortsmith/rendering/render_remotion/` invokes the Remotion project at `remotion/` (React + Remotion 4.0). Loads the Hyperframes `final.mp4` as a base layer, overlays word-by-word captions tied to `assets/words.json` timings, and inserts b-roll picks at their `broll.auto.json` timestamps. Output: `<project>/renders/final_remotion.mp4`.
 
 ### Step 11: SFX overlay
 

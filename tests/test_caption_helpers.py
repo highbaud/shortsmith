@@ -7,7 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from shortsmith.captions import normalize_dashes, strip_hashtags  # noqa: E402
-from shortsmith.rendering import render_remotion as rr
+from shortsmith.rendering.render_remotion import _caption_band as cb
+from shortsmith.rendering.render_remotion import _render
 from shortsmith.scaffold import normalize_dashes as scaffold_normalize_dashes  # noqa: E402
 
 
@@ -40,12 +41,12 @@ def test_drop_fillers_removes_um_uh_variants():
         {"text": "uhh.", "start": 0.7, "end": 0.8},   # trailing period
         {"text": "works", "start": 0.8, "end": 1.0},
     ]
-    assert [w["text"] for w in rr._drop_fillers(words)] == ["So", "this", "works"]
+    assert [w["text"] for w in _render._drop_fillers(words)] == ["So", "this", "works"]
 
 
 def test_drop_fillers_keeps_content_words():
     words = [{"text": t, "start": 0, "end": 1} for t in ("summer", "humming", "important")]
-    assert [w["text"] for w in rr._drop_fillers(words)] == ["summer", "humming", "important"]
+    assert [w["text"] for w in _render._drop_fillers(words)] == ["summer", "humming", "important"]
 
 
 # --- strip_hashtags (post caption text) ---
@@ -83,24 +84,24 @@ def test_scaffold_keeps_its_public_normalize_dashes_export():
 
 # --- _choose_band (face-aware caption placement geometry) ---
 def test_choose_band_below_chin_when_room():
-    band = rr._choose_band(0.25, 0.55, "generic")  # chin at 0.55
+    band = cb._choose_band(0.25, 0.55, "generic")  # chin at 0.55
     assert band["top"] > 0.55
-    assert band["bottom"] <= rr._BOTTOM_UI_LIMIT["generic"]
-    assert round(band["bottom"] - band["top"], 4) == rr._BAND_H
+    assert band["bottom"] <= cb._BOTTOM_UI_LIMIT["generic"]
+    assert round(band["bottom"] - band["top"], 4) == cb._BAND_H
 
 
 def test_choose_band_above_head_when_face_low():
-    band = rr._choose_band(0.30, 0.85, "generic")  # chin too low for a below band
+    band = cb._choose_band(0.30, 0.85, "generic")  # chin too low for a below band
     assert band["bottom"] <= 0.30          # sits above the hairline
-    assert band["top"] >= rr._TOP_LIMIT
+    assert band["top"] >= cb._TOP_LIMIT
 
 
 def test_choose_band_falls_back_when_face_fills_frame():
-    band = rr._choose_band(0.04, 0.95, "generic")  # no clean gap either way
-    assert band == rr.PLATFORM_BANDS["generic"]
+    band = cb._choose_band(0.04, 0.95, "generic")  # no clean gap either way
+    assert band == cb.PLATFORM_BANDS["generic"]
 
 
 def test_face_aware_band_fallback_when_video_missing():
     # Missing file -> VideoCapture can't open -> static platform band.
-    band = rr._face_aware_band(Path("does_not_exist_xyz.mp4"), "tiktok")
-    assert band == rr.PLATFORM_BANDS["tiktok"]
+    band = cb._face_aware_band(Path("does_not_exist_xyz.mp4"), "tiktok")
+    assert band == cb.PLATFORM_BANDS["tiktok"]

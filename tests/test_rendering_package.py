@@ -21,6 +21,7 @@ from shortsmith.rendering import (
     render_stamp,
     source_capture,
 )
+from shortsmith.rendering.render_remotion import _render
 
 
 @pytest.mark.parametrize("module,implementation", [
@@ -52,8 +53,8 @@ def test_resources_keep_their_existing_repo_locations() -> None:
     assert gen_broll.PROMPT_PATH == REPO_ROOT / "prompts" / "gen_broll.md"
     assert broll_assets.PEOPLE_DIR == REPO_ROOT / "assets" / "people"
     assert broll_assets._CACHE_DIR == REPO_ROOT / ".cache" / "broll-fetch"
-    assert render_remotion.REMOTION_DIR == REPO_ROOT / "remotion"
-    assert render_remotion.STYLES_DIR == REPO_ROOT / "templates" / "styles"
+    assert _render.REMOTION_DIR == REPO_ROOT / "remotion"
+    assert _render.STYLES_DIR == REPO_ROOT / "templates" / "styles"
     assert render_stamp.SHORTSMITH_ROOT == REPO_ROOT
     assert source_capture._ROOT == REPO_ROOT
     assert finalize.SHORTSMITH_ROOT == add_sfx.SHORTSMITH_ROOT == REPO_ROOT
@@ -104,11 +105,19 @@ def test_finalization_help_exits_before_accessing_work_files(
 
 
 @pytest.mark.parametrize("module", [
-    "project_inputs", "gen_broll", "broll_assets", "mentions", "render_remotion",
+    "project_inputs", "gen_broll", "broll_assets", "mentions",
     "source_broll", "source_evidence", "source_resolution", "source_capture", "source_discovery",
 ])
 def test_library_changes_are_part_of_the_render_fingerprint(module: str) -> None:
     assert REPO_ROOT / "shortsmith" / "rendering" / (module + ".py") in render_stamp.code_files()
+
+
+def test_render_remotion_package_is_part_of_the_render_fingerprint() -> None:
+    package = sorted((REPO_ROOT / "shortsmith" / "rendering" / "render_remotion").glob("*.py"))
+    files = render_stamp.code_files()
+
+    assert package
+    assert all(path in files for path in package)
 
 
 def test_render_fingerprint_hashes_library_and_browser_code_without_launchers() -> None:

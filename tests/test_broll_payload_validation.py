@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import pytest
 
-from shortsmith.rendering import render_remotion
+from shortsmith.rendering.render_remotion import _broll_spec
 
 DURATION = 30.0
 
 
 def _validate(slide: dict) -> list[dict]:
-    return render_remotion._validate_broll([slide], [], DURATION)
+    return _broll_spec.validate_broll([slide], [], DURATION)
 
 
 def _slide(**over) -> dict:

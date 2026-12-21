@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from shortsmith.rendering import broll_assets, gen_broll, mentions, render_remotion
+from shortsmith.rendering import broll_assets, gen_broll, mentions
+from shortsmith.rendering.render_remotion import _broll_spec
 
 
 def words(text: str, step: float = 0.4) -> list[dict]:
@@ -154,7 +155,7 @@ def test_merge_verifies_auto_slides_but_leaves_manual_ones_alone(
         return "assets/broll/person-garygensler.jpg" if name == "Gary Gensler" else None
 
     monkeypatch.setattr(broll_assets, '_download_person', fake_download)
-    merged = render_remotion._merge_broll(tmp_path, None)
+    merged = _broll_spec.merge_broll(tmp_path, None)
     assert [(s["name"], s["src"]) for s in merged] == [
         ("Gary Gensler", "assets/broll/person-garygensler.jpg"),
         ("John Deaton", "assets/broll/deaton-handpicked.jpg"),
