@@ -139,7 +139,7 @@ def main() -> int:
         "--max-clips", "1",
     ]
     print(f"[smoke] running: {' '.join(cmd)}")
-    result = run_command(cmd, cwd=REPO_ROOT, timeout=SOURCE_TIMEOUT_S)
+    result = run_command(cmd, cwd=REPO_ROOT, timeout=SOURCE_TIMEOUT_S, tree=True)
     if result.returncode != 0:
         return result.returncode
 

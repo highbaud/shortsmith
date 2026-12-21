@@ -10,13 +10,15 @@ All notable changes to this project will be documented in this file.
   run through `shortsmith._process.run_command` with `CLIP_TIMEOUT_S` (3600 s, for one
   clip or short) or `SOURCE_TIMEOUT_S` (7200 s, for a whole source or a render). These
   are the two limits the enhance and align workers already had. A timeout is logged and
-  handled as a failed command (exit code 124). Two calls stay unbounded on purpose: the
-  whole-pipeline launch in `rendering/batch.py` and the hidden Grok launcher.
+  handled as a failed command (exit code 124). For tools that start their own child
+  processes (npx, uv, the Grok CLI) the whole process tree is stopped. Two calls stay
+  unbounded on purpose: the whole-pipeline launch in `rendering/batch.py` and the hidden
+  Grok launcher.
 - `reframe`, `story_review`, and `rendering/render_remotion` are now packages. Callers
   import `story_review.approval`, `.prompt`, or `.validation`. Finalize export selection
   moved to `rendering/finalize_exports.py`. The render stamp hashes
   `shortsmith/rendering/**/*.py`, so every short re-renders once after this change.
-- No function is over 12 decision points. Tests went from 1,151 to 1,785.
+- No function is over 12 decision points. Tests went from 1,151 to 1,793.
 - HyperFrames CLI pin moved from 0.7.71 to 0.9.16. The scaffold template now declares
   a local Bebas Neue `@font-face`, tweens blur without an overshooting ease, and centers
   `.hero` with GSAP `yPercent`. Without these, 0.9 renders a narrower font, a flickering

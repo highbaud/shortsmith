@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
@@ -66,21 +67,25 @@ def json_events(stdout: str) -> Iterator[dict]:
 
 
 def run_command(
-    command: Sequence[str], *, timeout: float, **kwargs: Any
+    command: Sequence[str], *, timeout: float, tree: bool = False, **kwargs: Any
 ) -> subprocess.CompletedProcess[Any]:
     """Run an external command with a deadline. A timeout counts as a failed command.
 
     With check=True a timeout raises CalledProcessError; otherwise the result has
     exit code 124. So the failure path each caller already has also covers a hung tool.
+
+    Pass tree=True for a tool that starts its own child processes (npx, uv). Its whole
+    process tree is then stopped on a timeout. subprocess.run stops only the parent, and
+    on Windows it then waits for the children that still hold the output pipes.
     """
     try:
+        if tree:
+            return run_tree(command, timeout=timeout, **kwargs)
         # check is the caller's choice, passed through in kwargs.
         return subprocess.run(command, timeout=timeout, **kwargs)  # noqa: PLW1510
     except subprocess.TimeoutExpired as exc:
-        # shortcut: only the direct child is killed. A tool that starts its own
-        # children (npx, uv) can leave them running; use a process group if that shows up.
         log.warning("%s timed out after %g s", Path(str(command[0])).name, timeout)
-        text = bool(kwargs.get("text") or kwargs.get("encoding") or kwargs.get("errors"))
+        text = any(kwargs.get(key) for key in ("text", "encoding", "errors", "universal_newlines"))
         piped = bool(kwargs.get("capture_output"))
         stdout = _captured(exc.stdout, text, piped or kwargs.get("stdout") == subprocess.PIPE)
         stderr = _captured(exc.stderr, text, piped or kwargs.get("stderr") == subprocess.PIPE)
@@ -94,6 +99,51 @@ def run_command(
                 TIMED_OUT_RETURNCODE, exc.cmd, output=stdout, stderr=stderr
             ) from exc
         return subprocess.CompletedProcess(exc.cmd, TIMED_OUT_RETURNCODE, stdout, stderr)
+
+
+def run_tree(
+    command: Sequence[str],
+    *,
+    timeout: float,
+    capture_output: bool = False,
+    check: bool = False,
+    **kwargs: Any,
+) -> subprocess.CompletedProcess[Any]:
+    """subprocess.run for a tool that starts its own children: a timeout stops them all."""
+    if capture_output:
+        kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
+    if sys.platform != "win32":
+        kwargs["start_new_session"] = True  # own process group, so one signal reaches the children
+    with subprocess.Popen(command, **kwargs) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException as exc:  # a timeout or Ctrl+C: leave nothing running
+            _kill_tree(process)
+            stdout, stderr = process.communicate()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise subprocess.TimeoutExpired(command, timeout, stdout, stderr) from None
+            raise
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def _kill_tree(process: subprocess.Popen[Any]) -> None:
+    """Stop a process and every process it started."""
+    try:
+        if sys.platform == "win32":
+            # taskkill returns at once; it has a limit only so that every command has one.
+            subprocess.run(
+                [resolve_executable("taskkill"), "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                check=False,
+                timeout=CLIP_TIMEOUT_S,
+            )
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("Could not stop the process tree of pid %d: %s", process.pid, exc)
+    process.kill()  # covers a tree kill that did not reach the parent
 
 
 def _captured(data: str | bytes | None, text: bool, piped: bool) -> str | bytes | None:

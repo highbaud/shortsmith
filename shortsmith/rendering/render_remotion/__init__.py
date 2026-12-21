@@ -179,7 +179,7 @@ def _run_remotion(
             f"--props={props_file}",
             f"--public-dir={short_dir}",
         )
-        run_command(cmd, timeout=SOURCE_TIMEOUT_S, cwd=REMOTION_DIR, check=True)
+        run_command(cmd, timeout=SOURCE_TIMEOUT_S, tree=True, cwd=REMOTION_DIR, check=True)
     finally:
         props_file.unlink(missing_ok=True)
         if staged_base is not None:

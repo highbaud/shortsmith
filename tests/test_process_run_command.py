@@ -17,6 +17,9 @@ from shortsmith._process import (
     run_command,
 )
 
+# tests/conftest.py routes run_tree through subprocess.run; these tests need the real one.
+REAL_RUN_TREE = _process.run_tree
+
 
 def _timing_out(stdout, stderr):
     def fake_run(command, **kwargs):
@@ -133,4 +136,71 @@ def test_a_hung_child_process_is_stopped() -> None:
     )
 
     assert result.returncode == 124
+    assert time.monotonic() - started < 30
+
+
+def test_tree_mode_goes_through_the_tree_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = {}
+
+    def fake_tree(command, **kwargs):
+        seen.update(kwargs, command=command)
+        return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+    def no_plain_run(command, **kwargs):
+        raise AssertionError("tree mode must not use subprocess.run")
+
+    monkeypatch.setattr(_process, "run_tree", fake_tree)
+    monkeypatch.setattr(_process.subprocess, "run", no_plain_run)
+
+    result = run_command(["npx", "x"], timeout=7200, tree=True, capture_output=True, cwd="k")
+
+    assert result.stdout == "ok"
+    assert seen == {"command": ["npx", "x"], "timeout": 7200, "capture_output": True, "cwd": "k"}
+
+
+def test_tree_mode_timeout_is_also_a_failed_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_process, "run_tree", _timing_out("half", "partial"))
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run_command(["npx"], timeout=7200, tree=True, check=True, capture_output=True, text=True)
+
+    assert (error.value.returncode, error.value.stdout) == (124, "half")
+    assert error.value.stderr == "partial\ntimed out after 7200 s"
+
+
+def test_tree_runner_returns_output_and_exit_code() -> None:
+    code = "import sys; print('out'); print('err', file=sys.stderr); raise SystemExit(3)"
+
+    result = REAL_RUN_TREE([sys.executable, "-c", code], timeout=60, capture_output=True, text=True)
+
+    assert (result.returncode, result.stdout.strip(), result.stderr.strip()) == (3, "out", "err")
+
+
+def test_tree_runner_raises_for_a_failed_command_with_check() -> None:
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        REAL_RUN_TREE([sys.executable, "-c", "raise SystemExit(3)"], timeout=60, check=True)
+
+    assert error.value.returncode == 3
+
+
+def test_tree_mode_stops_children_that_hold_the_output_pipes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The grandchild inherits the pipes. subprocess.run stops only the parent, and on
+    # Windows it then waits for the grandchild, so the call returned after 60 s, not 1 s.
+    grandchild = "import time; time.sleep(60)"
+    parent = (
+        "import subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
+        "print('started', flush=True); time.sleep(60)"
+    )
+    monkeypatch.setattr(_process, "run_tree", REAL_RUN_TREE)
+    started = time.monotonic()
+
+    result = run_command(
+        [sys.executable, "-c", parent], timeout=1, tree=True, capture_output=True, text=True
+    )
+
+    assert result.returncode == 124
+    assert "started" in result.stdout
     assert time.monotonic() - started < 30

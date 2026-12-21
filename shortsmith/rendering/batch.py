@@ -106,9 +106,9 @@ def _run_pipeline(
                "--from-step", str(from_step)]
     logger.info("$ %s", shlex.join(command))
     started = time.time()
-    # No deadline on purpose: this runs the whole pipeline for one source. Each command
-    # inside it has its own deadline, and one fixed limit for the run would be lower
-    # than what those steps may take together.
+    # No deadline on purpose: this runs the whole pipeline for one source. Each external
+    # command inside it has its own deadline (in-process steps such as transcription do
+    # not), and one fixed limit for the run would be lower than those may take together.
     result = subprocess.run(command, cwd=str(project_root), capture_output=True,
                             text=True, encoding="utf-8")
     if result.returncode:

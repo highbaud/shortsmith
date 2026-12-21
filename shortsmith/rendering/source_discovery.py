@@ -108,6 +108,7 @@ def _grok_process(prompt: str) -> subprocess.CompletedProcess[str]:
     return run_command(
         [resolved_command, "--single", "--model", "grok-build", "--reasoning-effort", "low", prompt],
         timeout=SOURCE_TIMEOUT_S,
+        tree=True,
         capture_output=True,
         text=True,
         encoding="utf-8",

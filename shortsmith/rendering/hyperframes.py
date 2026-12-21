@@ -35,7 +35,7 @@ def render_project(project_dir: Path, kit_root: Path, logger: logging.Logger) ->
         command = hyperframes_cmd("render", relative.as_posix())
         logger.info("HyperFrames command: %s", command)
         result = run_command(
-            command, timeout=SOURCE_TIMEOUT_S, cwd=str(kit_root), capture_output=True,
+            command, timeout=SOURCE_TIMEOUT_S, tree=True, cwd=str(kit_root), capture_output=True,
             text=True, encoding="utf-8",
         )
         if result.returncode:
